@@ -1412,6 +1412,13 @@ function hostActions() {
       localized(theme.categories[category], "name"));
   });
   document.querySelectorAll(".manual-team").forEach(button => add(`team:${button.dataset.team}`, button, null, "Vælg hold"));
+  if (document.querySelector("#buzz-callout:not([hidden]):not(.buzz-callout--scored)") &&
+      document.querySelector("#answer[hidden]")) {
+    ["host-correct", "host-wrong"].forEach(id => {
+      const element = document.getElementById(id);
+      if (element) actions.push({ id, element, label: element.textContent.trim(), group: "Bedøm svar" });
+    });
+  }
   ["buzz-correct", "buzz-wrong", "cancel-team-answer", "reveal-answer", "timeout-back",
     "pass-clue", "undo-score", "finish-game", "back-board", "undo-final", "start-final", "end-game",
     "reveal-final", "calculate-final", "cancel-final"].forEach(id => add(id, document.getElementById(id)));
@@ -2020,6 +2027,7 @@ function renderBoard({ intro = false } = {}) {
 function renderClue(categoryIndex, clueIndex) {
   stopClueTimer();
   applyVisualTheme();
+  const pendingClue = state.game.pendingClue;
   const theme = getTheme();
   const category = theme.categories[categoryIndex];
   const clue = category.clues[clueIndex];
@@ -2050,13 +2058,17 @@ function renderClue(categoryIndex, clueIndex) {
         <p class="clue-timeout" id="clue-timeout" role="status" hidden>${t("timeExpired")}</p>
         <div class="buzz-callout team-colored" id="buzz-callout" hidden>
           <p class="buzz-callout-title" role="status" tabindex="-1"><strong id="buzz-callout-team"></strong> skal svare!</p>
-          <div class="buzz-callout-actions">
+          <div class="buzz-callout-actions" id="buzz-reveal-actions">
             <button class="primary" id="reveal-answer" type="button">${t("revealAnswer")}</button>
             <button class="secondary" id="cancel-team-answer" type="button">Tilbage</button>
           </div>
           <div class="buzz-callout-actions" id="buzz-callout-actions" hidden>
             <button class="score-button correct" id="buzz-correct">${t("correct")}</button>
             <button class="score-button incorrect" id="buzz-wrong">${t("wrong")}</button>
+          </div>
+          <div hidden>
+            <button id="host-correct" type="button">${t("correct")}</button>
+            <button id="host-wrong" type="button">${t("wrong")}</button>
           </div>
           <p class="shortcut-hint" id="reveal-shortcut-hint">Tast <kbd>Mellemrum</kbd> for at vise svaret</p>
           <p class="shortcut-hint" id="score-shortcut-hint" hidden>Tast <kbd>R</kbd> for rigtigt · <kbd>F</kbd> for forkert</p>
@@ -2089,7 +2101,7 @@ function renderClue(categoryIndex, clueIndex) {
   const timerValue = document.querySelector("#clue-timer-value");
   const answer = document.querySelector("#answer");
   const duration = clueSeconds(theme) * 1000;
-  const scoresBefore = state.players.map(player => player.score);
+  const scoresBefore = pendingClue ? pendingClue.previousScores : state.players.map(player => player.score);
   const orderBefore = rankedPlayers().map(player => player.index);
   const timerHolds = new Set();
   let deadline = Infinity;
@@ -2099,6 +2111,7 @@ function renderClue(categoryIndex, clueIndex) {
   let pausedRemaining = duration;
   let answeringTeam = null;
   let scored = false;
+  if (pendingClue) pendingClue.lockedOut.forEach(team => buzzer.lockedOut.add(team));
   setHostAnswer(localized(clue, "answer"));
 
   clueTimerControl = {
@@ -2125,28 +2138,67 @@ function renderClue(categoryIndex, clueIndex) {
     completeClue(categoryIndex, clueIndex, scoring, scoresBefore);
   }
 
-  function awardTeam(playerIndex, isCorrect) {
-    if (scored || answer.hidden || answeringTeam !== playerIndex || buzzer.lockedOut.has(playerIndex)) return;
+  function awardTeam(playerIndex, isCorrect, fromHost = false) {
+    if (scored || (fromHost ? !answer.hidden : answer.hidden) ||
+        answeringTeam !== playerIndex || buzzer.lockedOut.has(playerIndex)) return;
     scored = true;
     const previousScore = state.players[playerIndex].score;
     scheduleSound(isCorrect ? "correct" : "wrong");
     state.players[playerIndex].score += isCorrect ? clue.value : -clue.value;
-    settleClue({ playerIndex, previousScore, isCorrect });
+    if (fromHost && !isCorrect) buzzer.lockedOut.add(playerIndex);
+    const retry = fromHost && !isCorrect &&
+      state.players.some((_, index) => !buzzer.lockedOut.has(index));
+    if (retry) {
+      state.game.pendingClue = {
+        categoryIndex, clueIndex, previousScores: scoresBefore,
+        lockedOut: [...buzzer.lockedOut]
+      };
+      saveState();
+    } else {
+      if (fromHost) {
+        stopClueTimer();
+        timerPhase = "done";
+        closeBuzzers();
+        timer.hidden = true;
+        answer.hidden = false;
+      }
+      settleClue({ playerIndex, previousScore, isCorrect });
+    }
     broadcastBuzzState();
     const callout = document.querySelector("#buzz-callout");
     const title = callout.querySelector(".buzz-callout-title");
     title.replaceChildren(callout.querySelector("#buzz-callout-team"), ` svarede ${isCorrect ? "rigtigt" : "forkert"}!`);
     callout.classList.add("buzz-callout--scored");
+    document.querySelector("#buzz-reveal-actions").hidden = true;
     document.querySelector("#buzz-callout-actions").hidden = true;
+    document.querySelector("#reveal-shortcut-hint").hidden = true;
     document.querySelector("#score-shortcut-hint").hidden = true;
-    screenKeyHandler = null;
+    if (!retry) screenKeyHandler = null;
     title.focus();
     showScoreEffect(playerIndex, isCorrect, clue.value);
     const feedbackMs = soundsEnabled() ? SCORE_FEEDBACK_MS : motion ? 1900 : 900;
-    scoreFeedbackTimerId = setTimeout(continueAfterClue, feedbackMs);
+    scoreFeedbackTimerId = setTimeout(() => {
+      if (!retry) {
+        continueAfterClue();
+        return;
+      }
+      scored = false;
+      answeringTeam = null;
+      callout.hidden = true;
+      callout.classList.remove("buzz-callout--scored", "score-chip--negative");
+      title.classList.remove("score-bump", "score-droop");
+      callout.querySelectorAll(".score-change, .score-confetti-layer").forEach(element => element.remove());
+      document.querySelector("#buzz-reveal-actions").hidden = false;
+      document.querySelector("#reveal-shortcut-hint").hidden = false;
+      document.querySelector("#manual-teams").hidden = false;
+      openClueBuzzers();
+      clueTimerControl.resume("buzz");
+      document.querySelector(".manual-team:not(:disabled)")?.focus();
+    }, feedbackMs);
   }
 
   function selectAnsweringTeam(team) {
+    hostScreenId += 1;
     answeringTeam = team;
     clueTimerControl.pause("buzz");
     document.querySelector(".clue-text").classList.add("clue-text--shown");
@@ -2154,7 +2206,9 @@ function renderClue(categoryIndex, clueIndex) {
     const player = state.players[team];
     const callout = document.querySelector("#buzz-callout");
     callout.style.setProperty("--team-color", playerColor(player, team));
-    callout.querySelector("#buzz-callout-team").textContent = player.name;
+    const teamName = callout.querySelector("#buzz-callout-team");
+    teamName.textContent = player.name;
+    callout.querySelector(".buzz-callout-title").replaceChildren(teamName, " skal svare!");
     callout.hidden = false;
     document.querySelector("#manual-teams").hidden = true;
     document.querySelector("#reveal-answer").focus();
@@ -2201,6 +2255,14 @@ function renderClue(categoryIndex, clueIndex) {
   document.querySelector("#buzz-wrong").addEventListener("click", () => {
     if (answeringTeam === null || answer.hidden || document.querySelector("#buzz-callout").hidden) return;
     awardTeam(answeringTeam, false);
+  });
+  document.querySelector("#host-correct").addEventListener("click", () => {
+    if (answeringTeam === null || !answer.hidden || document.querySelector("#buzz-callout").hidden) return;
+    awardTeam(answeringTeam, true, true);
+  });
+  document.querySelector("#host-wrong").addEventListener("click", () => {
+    if (answeringTeam === null || !answer.hidden || document.querySelector("#buzz-callout").hidden) return;
+    awardTeam(answeringTeam, false, true);
   });
   function expireClue() {
     if (expired) return;
@@ -2287,6 +2349,7 @@ function renderClue(categoryIndex, clueIndex) {
   if (document.querySelector("#info-dialog").open) clueTimerControl.pause();
 
   screenKeyHandler = event => {
+    if (scored) return false;
     const reveal = document.querySelector("#reveal-answer");
     const continueButton = document.querySelector("#timeout-back");
     const callout = document.querySelector("#buzz-callout");
@@ -2329,6 +2392,7 @@ function renderClue(categoryIndex, clueIndex) {
 
 function completeClue(categoryIndex, clueIndex, scoring = null, previousScores = null) {
   stopClueTimer();
+  delete state.game.pendingClue;
   const key = clueKey(categoryIndex, clueIndex);
   if (!state.game.usedClues.includes(key)) state.game.usedClues.push(key);
   state.game.lastScore = {
@@ -3120,6 +3184,7 @@ hostObserver.observe(document.body, {
 document.addEventListener("input", queueHostView);
 if (["complete", "skipped"].includes(state.game?.final?.phase)) renderResults();
 else if (state.game?.final) renderFinal();
+else if (state.game?.pendingClue) renderClue(state.game.pendingClue.categoryIndex, state.game.pendingClue.clueIndex);
 else if (state.game && allCluesPlayed()) {
   if (hasFinalClue(getTheme())) startFinal();
   else renderResults();
