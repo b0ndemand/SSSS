@@ -5,7 +5,7 @@ const HOST_TIMEOUT = 10000;
 const SYNC_INTERVAL = 3000;
 const SYNC_SAMPLES = 10;
 
-const views = ["join", "team", "buzz", "host-login", "host", "ended"].reduce((all, name) => {
+const views = ["join", "team", "buzz", "host", "ended"].reduce((all, name) => {
   all[name] = document.querySelector(`#${name}-view`);
   return all;
 }, {});
@@ -32,8 +32,8 @@ let lastHostAt = 0;
 let offline = false;
 let syncSamples = [];
 let wakeLock = null;
-let hostCode = null;
-let pendingHostCode = null;
+let isHost = false;
+let pendingHost = false;
 let hostViewState = null;
 let hostLoginTimer = null;
 let allowBuzzers = true;
@@ -45,7 +45,7 @@ function show(name) {
 
 function saveSession() {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam, phone: phoneId, hostCode }));
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam, phone: phoneId, isHost }));
   } catch (_) {}
 }
 
@@ -88,7 +88,7 @@ function sendToHost(message) {
 
 function sendHello() {
   sendToHost({ type: "hello" });
-  if (hostCode) sendToHost({ type: "host-join", code: hostCode });
+  if (isHost) sendToHost({ type: "host-join" });
   else if (myTeam !== null) sendToHost({ type: "join", team: myTeam });
   sendSync();
 }
@@ -136,8 +136,10 @@ function join(newCode) {
   if (newCode !== code) {
     welcomed = false;
     teams = [];
-    hostCode = null;
-    pendingHostCode = null;
+    isHost = false;
+    pendingHost = false;
+    clearTimeout(hostLoginTimer);
+    document.querySelector("#host-join").disabled = false;
   }
   code = newCode;
   brokersTried = 0;
@@ -212,10 +214,11 @@ function handleMessage(data) {
     document.querySelector("#phone-title").textContent = String(data.quiz || "SexyLardi's Super Sjove Spørgeleg");
     joinButton.disabled = false;
     joinButton.textContent = "Deltag";
-    if (hostCode) {
+    if (isHost && allowHost) {
       show("host");
-      sendToHost({ type: "host-join", code: hostCode });
+      sendToHost({ type: "host-join" });
     } else if (myTeam === null || myTeam >= teams.length) {
+      isHost = false;
       myTeam = null;
       renderTeams();
       show("team");
@@ -227,36 +230,42 @@ function handleMessage(data) {
     if (data.team !== myTeam || myTeam === null) return;
     renderState(data);
   } else if (data.type === "host-accepted") {
+    if (!pendingHost && !isHost) return;
     clearTimeout(hostLoginTimer);
-    hostCode = pendingHostCode || hostCode;
-    pendingHostCode = null;
+    pendingHost = false;
+    isHost = true;
     myTeam = null;
     saveSession();
-    document.querySelector("#host-login-button").disabled = false;
+    document.querySelector("#host-join").disabled = false;
+    document.querySelector("#host-error").hidden = true;
     document.querySelector("#host-status").textContent = "";
     show("host");
     requestWakeLock();
   } else if (data.type === "host-rejected") {
+    if (!pendingHost && !isHost) return;
     clearTimeout(hostLoginTimer);
-    hostCode = null;
-    pendingHostCode = null;
+    pendingHost = false;
+    isHost = false;
     saveSession();
-    document.querySelector("#host-login-button").disabled = false;
-    document.querySelector("#host-error").textContent = "Forkert quizmasterkode. Prøv igen.";
+    document.querySelector("#host-join").disabled = false;
+    document.querySelector("#host-error").textContent = "Quizmastertelefon er ikke slået til i spillet.";
     document.querySelector("#host-error").hidden = false;
-    show("host-login");
-  } else if (data.type === "host-answer" && hostCode) {
+    renderTeams();
+    show("team");
+  } else if (data.type === "host-answer" && isHost) {
     renderHost(data);
-  } else if (data.type === "host-error" && hostCode) {
+  } else if (data.type === "host-error" && isHost) {
     document.querySelector("#host-status").textContent = String(data.message || "Handlingen kunne ikke udføres.");
   } else if (data.type === "ended") {
     code = null;
     myTeam = null;
     welcomed = false;
     current = null;
-    hostCode = null;
-    pendingHostCode = null;
+    isHost = false;
+    pendingHost = false;
     hostViewState = null;
+    clearTimeout(hostLoginTimer);
+    document.querySelector("#host-join").disabled = false;
     saveSession();
     clearTimeout(welcomeTimerId);
     client?.close();
@@ -274,6 +283,9 @@ function renderTeams() {
     button.style.setProperty("--team-color", /^#[0-9a-f]{6}$/i.test(team.color) ? team.color : "#3478db");
     button.textContent = String(team.name || `Hold ${index + 1}`);
     button.addEventListener("click", () => {
+      pendingHost = false;
+      clearTimeout(hostLoginTimer);
+      document.querySelector("#host-join").disabled = false;
       myTeam = index;
       saveSession();
       renderMyTeam();
@@ -420,7 +432,7 @@ joinForm.addEventListener("submit", event => {
     return;
   }
   myTeam = null;
-  hostCode = null;
+  isHost = false;
   join(value);
 });
 
@@ -442,26 +454,13 @@ document.querySelector("#change-team").addEventListener("click", () => {
 
 document.querySelector("#host-join").addEventListener("click", () => {
   document.querySelector("#host-error").hidden = true;
-  show("host-login");
-  document.querySelector("#host-password").focus();
-});
-document.querySelector("#host-login-back").addEventListener("click", () => {
-  clearTimeout(hostLoginTimer);
-  pendingHostCode = null;
-  document.querySelector("#host-login-button").disabled = false;
-  renderTeams();
-  show("team");
-});
-document.querySelector("#host-login-form").addEventListener("submit", event => {
-  event.preventDefault();
-  pendingHostCode = document.querySelector("#host-password").value.trim().toUpperCase();
-  if (!pendingHostCode) return;
-  document.querySelector("#host-error").hidden = true;
-  if (sendToHost({ type: "host-join", code: pendingHostCode })) {
-    document.querySelector("#host-login-button").disabled = true;
+  if (sendToHost({ type: "host-join" })) {
+    pendingHost = true;
+    document.querySelector("#host-join").disabled = true;
     clearTimeout(hostLoginTimer);
     hostLoginTimer = setTimeout(() => {
-      document.querySelector("#host-login-button").disabled = false;
+      pendingHost = false;
+      document.querySelector("#host-join").disabled = false;
       document.querySelector("#host-error").textContent = "Intet svar fra spillet. Tjek forbindelsen og prøv igen.";
       document.querySelector("#host-error").hidden = false;
     }, WELCOME_TIMEOUT);
@@ -480,7 +479,7 @@ document.querySelector("#rejoin").addEventListener("click", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
-  if (myTeam !== null || hostCode) requestWakeLock();
+  if (myTeam !== null || isHost) requestWakeLock();
   if (code && welcomed) sendHello();
 });
 
@@ -499,7 +498,7 @@ if (typeof SSSS_RELAY === "undefined" || typeof WebSocket === "undefined") {
     join(startCode);
     if (session.code === startCode) {
       if (Number.isInteger(session.team)) myTeam = session.team;
-      if (typeof session.hostCode === "string") hostCode = session.hostCode;
+      if (session.isHost === true || typeof session.hostCode === "string") isHost = true;
     }
   }
 }

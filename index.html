@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SexyLardi's Super Sjove Spørgeleg</title>
-  <link rel="stylesheet" href="styles.css?v=132">
+  <link rel="stylesheet" href="styles.css?v=133">
 </head>
 <body>
   <div class="sparkle-background" aria-hidden="true">
@@ -54,7 +54,7 @@
     </dl>
     <h3>Godt at vide</h3>
     <ul class="info-list">
-      <li>Dine quizzer og spil gemmes i denne browser. Når I bruger telefoner, sendes oplysninger via offentlige forbindelsestjenester; med quizmastertelefon sendes også det aktuelle svar. Del kun quizmasterkoden med quizmasteren.</li>
+      <li>Dine quizzer og spil gemmes i denne browser. Når I bruger telefoner, sendes oplysninger via offentlige forbindelsestjenester. Hvis quizmastertelefon er slået til, kan alle med spilkoden vælge quizmaster, se det aktuelle svar og styre spillet.</li>
       <li>Hvis browserens data ryddes, forsvinder dine quizzer. Brug "Eksporter quiz" under "Rediger quiz" til at tage en sikkerhedskopi.</li>
       <li>Spillet virker uden internet. Buzzere på telefonerne kræver internet på både skærmen og telefonerne.</li>
       <li>Vælg et hold med holdets nummer, og tryk derefter på "Vis svaret", før svaret bedømmes. <kbd>Mellemrum</kbd> viser svaret; <kbd>R</kbd> giver rigtigt og <kbd>F</kbd> giver forkert. Spillet vender derefter automatisk tilbage til spillepladen. <kbd>0</kbd> giver ingen point, når intet hold er valgt.</li>
@@ -79,9 +79,7 @@
     <ul class="buzz-teams" id="buzz-teams"></ul>
     <div id="host-setup" hidden>
       <p id="host-connected" role="status"></p>
-      <p>Quizmasteren vælger “Quizmaster” på telefonen og indtaster denne separate kode. Vis den kun til quizmasteren.</p>
-      <button class="secondary" id="show-host-code" type="button">Vis quizmasterkode</button>
-      <p class="buzz-code" id="host-code" hidden></p>
+      <p>Quizmasteren forbinder med spilkoden og vælger “Jeg er quizmaster” på telefonen. Alle med spilkoden kan vælge quizmaster og se svarene.</p>
     </div>
     <div class="dialog-actions">
       <button class="primary" id="close-buzz" type="button">Luk</button>
@@ -91,6 +89,6 @@
   <script src="vendor/qrcode.min.js?v=1.4.4"></script>
   <script src="themes.js?v=27"></script>
   <script src="initial-state.js?v=6"></script>
-  <script src="app.js?v=147"></script>
+  <script src="app.js?v=148"></script>
 </body>
 </html>

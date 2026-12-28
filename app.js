@@ -1181,10 +1181,6 @@ function startBuzzers() {
     state.game.buzzCode = makeBuzzCode();
     saveState();
   }
-  if (state.game.hostPhone && !state.game.hostCode) {
-    state.game.hostCode = SSSS_RELAY.randomId(8).toUpperCase();
-    saveState();
-  }
   if (buzzer.code === state.game.buzzCode) return;
   stopBuzzers();
   buzzer.code = state.game.buzzCode;
@@ -1309,7 +1305,7 @@ function handleBuzzMessage(connection, data) {
     sendBuzz(connection, buzzStateFor(connection));
     if (connection.host) sendHostAnswer(connection, true);
   } else if (data.type === "host-join") {
-    if (!state.game.hostPhone || data.code !== state.game.hostCode) {
+    if (!state.game.hostPhone) {
       sendBuzz(connection, { type: "host-rejected" });
       return;
     }
@@ -1551,9 +1547,6 @@ function renderBuzzDialog() {
   dialog.querySelector("#buzz-code").textContent = code;
   dialog.querySelector("#buzz-url").textContent = shortUrl;
   dialog.querySelector("#host-setup").hidden = !state.game.hostPhone;
-  dialog.querySelector("#host-code").textContent = state.game.hostCode || "";
-  dialog.querySelector("#host-code").hidden = true;
-  dialog.querySelector("#show-host-code").textContent = "Vis quizmasterkode";
   dialog.querySelector("#buzz-teams").hidden = !state.game.buzzers;
   const qrBox = dialog.querySelector("#buzz-qr");
   if (typeof qrcode === "function" && code) {
@@ -1581,11 +1574,6 @@ function openBuzzDialog({ beforeBoard = false } = {}) {
 
 function setupBuzzDialog() {
   const dialog = document.querySelector("#buzz-dialog");
-  document.querySelector("#show-host-code").addEventListener("click", event => {
-    const code = document.querySelector("#host-code");
-    code.hidden = !code.hidden;
-    event.currentTarget.textContent = code.hidden ? "Vis quizmasterkode" : "Skjul quizmasterkode";
-  });
   document.querySelector("#close-buzz").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", event => {
     const box = dialog.getBoundingClientRect();
@@ -1664,7 +1652,7 @@ function renderSetup() {
         <input type="checkbox" id="use-host-phone" ${state.useHostPhone ? "checked" : ""}>
         <span class="buzz-option-text">
           <strong>Vis svaret på quizmasterens telefon</strong>
-          <small>Quizmasteren forbinder med spilkoden og en separat quizmasterkode. Kræver internet.</small>
+          <small>Quizmasteren forbinder med spilkoden. Alle med koden kan vælge quizmaster, se svar og styre spillet. Kræver internet.</small>
         </span>
       </label>
       <div class="setup-actions">
