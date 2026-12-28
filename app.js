@@ -1154,23 +1154,28 @@ function showFinaleSplash() {
   document.querySelector("#effects").appendChild(splash);
 }
 
-const BUZZ_PEER_PREFIX = "sssslardi-buzz-";
 const BUZZ_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const BUZZ_CODE_LENGTH = 4;
 const BUZZ_MAX_CONNECTIONS = 40;
+const BUZZ_PHONE_TIMEOUT = 15000;
+const BUZZ_PHONE_ID = /^[a-z0-9]{8,24}$/;
+const BUZZ_DECISION_WINDOW = 300;
 const PUBLIC_GAME_URL = "https://b0ndemand.github.io/SSSS/";
 
 const buzzer = {
-  peer: null,
+  clients: [],
   code: null,
   status: "off",
   connections: new Set(),
+  phones: new Map(),
   phase: "idle",
   buzzedTeam: null,
   lockedOut: new Set(),
   onBuzz: null,
-  attempts: 0,
-  retryTimerId: null
+  openedAt: 0,
+  pending: new Map(),
+  decideTimerId: null,
+  sweepTimerId: null
 };
 
 function makeBuzzCode() {
@@ -1187,11 +1192,11 @@ function buzzJoinUrl(code) {
 
 function syncBuzzers() {
   if (state.game?.buzzers) startBuzzers();
-  else if (buzzer.code || buzzer.peer) stopBuzzers();
+  else if (buzzer.code || buzzer.clients.length) stopBuzzers();
 }
 
 function startBuzzers() {
-  if (typeof Peer === "undefined") {
+  if (typeof SSSS_RELAY === "undefined" || typeof WebSocket === "undefined") {
     buzzer.status = "unavailable";
     return;
   }
@@ -1202,114 +1207,91 @@ function startBuzzers() {
   if (buzzer.code === state.game.buzzCode) return;
   stopBuzzers();
   buzzer.code = state.game.buzzCode;
-  connectBuzzPeer();
+  connectBuzzRelay();
 }
 
-function connectBuzzPeer() {
-  clearTimeout(buzzer.retryTimerId);
+function connectBuzzRelay() {
+  const code = buzzer.code;
   buzzer.status = "connecting";
   updateBuzzUi();
-  const peer = new Peer(BUZZ_PEER_PREFIX + buzzer.code, { debug: 0 });
-  buzzer.peer = peer;
-  const reconnectLater = () => {
-    clearTimeout(buzzer.retryTimerId);
-    buzzer.retryTimerId = setTimeout(() => {
-      if (buzzer.peer === peer && !peer.destroyed && peer.disconnected) peer.reconnect();
-    }, 3000);
-  };
-  peer.on("open", () => {
-    if (buzzer.peer !== peer) return;
-    buzzer.attempts = 0;
-    buzzer.status = "ready";
-    updateBuzzUi();
+  buzzer.clients = SSSS_RELAY.BROKERS.map(url => {
+    const client = new SSSS_RELAY.RelayClient(url, {
+      onMessage: (topic, data) => {
+        if (buzzer.code === code && topic === SSSS_RELAY.hostTopic(code)) receiveBuzzRelay(client, data);
+      },
+      onStatus: up => {
+        if (buzzer.code !== code) return;
+        if (up) client.publish(SSSS_RELAY.allTopic(code), { type: "host" });
+        updateBuzzRelayStatus();
+      }
+    });
+    client.subscribe(SSSS_RELAY.hostTopic(code));
+    return client;
   });
-  peer.on("connection", connection => {
-    if (buzzer.peer === peer) acceptBuzzConnection(connection);
-  });
-  peer.on("disconnected", () => {
-    if (buzzer.peer !== peer || peer.destroyed) return;
-    buzzer.status = "reconnecting";
-    updateBuzzUi();
-    reconnectLater();
-  });
-  peer.on("error", error => {
-    if (buzzer.peer !== peer || error.type === "peer-unavailable") return;
-    if (error.type === "browser-incompatible") {
-      stopBuzzers();
-      buzzer.status = "unavailable";
-      updateBuzzUi();
-    } else if (buzzer.status === "reconnecting") {
-      reconnectLater();
-    } else if (buzzer.status === "connecting") {
-      retryBuzzPeer(error.type === "unavailable-id");
-    }
-  });
+  buzzer.sweepTimerId = setInterval(sweepBuzzPhones, 5000);
 }
 
-function retryBuzzPeer(codeTaken) {
-  const peer = buzzer.peer;
-  buzzer.peer = null;
-  peer?.destroy();
-  buzzer.attempts += 1;
-  if (codeTaken && buzzer.attempts >= 4) {
-    state.game.buzzCode = makeBuzzCode();
-    saveState();
-    buzzer.code = state.game.buzzCode;
-    buzzer.attempts = 0;
-  }
+function updateBuzzRelayStatus() {
+  const anyUp = buzzer.clients.some(client => client.up);
+  if (anyUp) buzzer.status = "ready";
+  else if (buzzer.status === "ready") buzzer.status = "reconnecting";
   updateBuzzUi();
-  buzzer.retryTimerId = setTimeout(() => {
-    if (state.game && buzzer.code && !buzzer.peer) connectBuzzPeer();
-  }, Math.min(15000, 1500 * Math.max(1, buzzer.attempts)));
+}
+
+function receiveBuzzRelay(client, data) {
+  if (!state.game || typeof data.from !== "string" || !BUZZ_PHONE_ID.test(data.from)) return;
+  let connection = buzzer.phones.get(data.from);
+  if (data.type === "bye") {
+    if (connection) dropBuzzPhone(connection);
+    return;
+  }
+  if (!connection) {
+    if (buzzer.connections.size >= BUZZ_MAX_CONNECTIONS) return;
+    connection = { id: data.from, client, teamIndex: null, lastSeen: 0 };
+    buzzer.phones.set(data.from, connection);
+    buzzer.connections.add(connection);
+    updateBuzzUi();
+  }
+  connection.client = client;
+  connection.lastSeen = Date.now();
+  handleBuzzMessage(connection, data);
+}
+
+function dropBuzzPhone(connection) {
+  buzzer.phones.delete(connection.id);
+  if (buzzer.connections.delete(connection)) updateBuzzUi();
+}
+
+function sweepBuzzPhones() {
+  const cutoff = Date.now() - BUZZ_PHONE_TIMEOUT;
+  buzzer.connections.forEach(connection => {
+    if (connection.lastSeen < cutoff) dropBuzzPhone(connection);
+  });
 }
 
 function stopBuzzers() {
-  clearTimeout(buzzer.retryTimerId);
-  buzzer.retryTimerId = null;
-  buzzer.connections.forEach(connection => sendBuzz(connection, { type: "ended" }));
-  const peer = buzzer.peer;
-  buzzer.peer = null;
+  clearInterval(buzzer.sweepTimerId);
+  buzzer.sweepTimerId = null;
+  resetBuzzDecision();
+  const code = buzzer.code;
+  const clients = buzzer.clients;
+  if (code) clients.forEach(client => client.publish(SSSS_RELAY.allTopic(code), { type: "ended" }));
+  buzzer.clients = [];
   buzzer.code = null;
   buzzer.status = "off";
-  buzzer.attempts = 0;
   buzzer.connections.clear();
+  buzzer.phones.clear();
   buzzer.phase = "idle";
   buzzer.buzzedTeam = null;
   buzzer.lockedOut.clear();
   buzzer.onBuzz = null;
-  if (peer) setTimeout(() => peer.destroy(), 400);
+  if (clients.length) setTimeout(() => clients.forEach(client => client.close()), 400);
   updateBuzzUi();
 }
 
-function acceptBuzzConnection(connection) {
-  if (buzzer.connections.size >= BUZZ_MAX_CONNECTIONS) {
-    connection.on("open", () => connection.close());
-    return;
-  }
-  connection.teamIndex = null;
-  connection.on("open", () => {
-    if (!buzzer.peer || connection.provider !== buzzer.peer) {
-      connection.close();
-      return;
-    }
-    buzzer.connections.add(connection);
-    sendBuzz(connection, buzzWelcome());
-    sendBuzz(connection, buzzStateFor(connection));
-    updateBuzzUi();
-  });
-  connection.on("data", data => handleBuzzMessage(connection, data));
-  const drop = () => {
-    if (buzzer.connections.delete(connection)) updateBuzzUi();
-  };
-  connection.on("close", drop);
-  connection.on("error", drop);
-}
-
 function sendBuzz(connection, message) {
-  if (!connection.open) return;
-  try {
-    connection.send(message);
-  } catch (_) {}
+  if (!buzzer.code) return;
+  connection.client.publish(SSSS_RELAY.phoneTopic(buzzer.code, connection.id), message);
 }
 
 function buzzWelcome() {
@@ -1356,15 +1338,42 @@ function handleBuzzMessage(connection, data) {
     connection.teamIndex = null;
     sendBuzz(connection, buzzStateFor(connection));
     updateBuzzUi();
+  } else if (data.type === "sync") {
+    const t0 = Number(data.t0);
+    if (Number.isFinite(t0)) sendBuzz(connection, { type: "sync", t0, t: buzzClock() });
   } else if (data.type === "buzz") {
     const team = connection.teamIndex;
     if (buzzer.phase !== "open" || team === null || buzzer.lockedOut.has(team)) return;
-    buzzer.phase = "buzzed";
-    buzzer.buzzedTeam = team;
-    broadcastBuzzState();
-    buzzer.onBuzz?.(team);
-    updateBuzzUi();
+    const arrivedAt = buzzClock();
+    const claimed = Number(data.at);
+    const pressedAt = Number.isFinite(claimed) ? Math.min(claimed, arrivedAt) : arrivedAt;
+    if (pressedAt < buzzer.openedAt) return;
+    const earlier = buzzer.pending.get(team);
+    if (earlier === undefined || pressedAt < earlier) buzzer.pending.set(team, pressedAt);
+    if (buzzer.decideTimerId === null) buzzer.decideTimerId = setTimeout(decideBuzz, BUZZ_DECISION_WINDOW);
   }
+}
+
+function buzzClock() {
+  return performance.timeOrigin + performance.now();
+}
+
+function decideBuzz() {
+  buzzer.decideTimerId = null;
+  if (buzzer.phase !== "open" || !buzzer.pending.size) return;
+  const [team] = [...buzzer.pending].reduce((best, entry) => entry[1] < best[1] ? entry : best);
+  buzzer.pending.clear();
+  buzzer.phase = "buzzed";
+  buzzer.buzzedTeam = team;
+  broadcastBuzzState();
+  buzzer.onBuzz?.(team);
+  updateBuzzUi();
+}
+
+function resetBuzzDecision() {
+  clearTimeout(buzzer.decideTimerId);
+  buzzer.decideTimerId = null;
+  buzzer.pending.clear();
 }
 
 function joinedBuzzTeams() {
@@ -1372,14 +1381,17 @@ function joinedBuzzTeams() {
 }
 
 function openBuzzers(onBuzz) {
+  resetBuzzDecision();
   buzzer.onBuzz = onBuzz;
   buzzer.buzzedTeam = null;
+  buzzer.openedAt = buzzClock();
   buzzer.phase = state.players.every((_, index) => buzzer.lockedOut.has(index)) ? "idle" : "open";
   broadcastBuzzState();
   updateBuzzUi();
 }
 
 function closeBuzzers() {
+  resetBuzzDecision();
   buzzer.phase = "idle";
   buzzer.buzzedTeam = null;
   buzzer.onBuzz = null;

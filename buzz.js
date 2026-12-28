@@ -1,6 +1,9 @@
-const PEER_PREFIX = "sssslardi-buzz-";
 const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
 const SESSION_KEY = "ssss-buzzer";
+const WELCOME_TIMEOUT = 7000;
+const HOST_TIMEOUT = 10000;
+const SYNC_INTERVAL = 3000;
+const SYNC_SAMPLES = 10;
 
 const views = ["join", "team", "buzz", "ended"].reduce((all, name) => {
   all[name] = document.querySelector(`#${name}-view`);
@@ -14,15 +17,20 @@ const teamList = document.querySelector("#team-list");
 const buzzButton = document.querySelector("#buzz-button");
 const buzzMessage = document.querySelector("#buzz-message");
 
-let peer = null;
-let connection = null;
+let client = null;
+let brokerIndex = 0;
+let brokersTried = 0;
+let phoneId = null;
 let code = null;
 let teams = [];
 let myTeam = null;
 let welcomed = false;
 let current = null;
 let sentThisRound = false;
-let reconnectTimerId = null;
+let welcomeTimerId = null;
+let lastHostAt = 0;
+let offline = false;
+let syncSamples = [];
 let wakeLock = null;
 
 function show(name) {
@@ -31,7 +39,7 @@ function show(name) {
 
 function saveSession() {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam }));
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam, phone: phoneId }));
   } catch (_) {}
 }
 
@@ -58,89 +66,131 @@ function setStatus(message) {
   buzzMessage.textContent = message;
 }
 
+function clock() {
+  return performance.timeOrigin + performance.now();
+}
+
+function hostOffset() {
+  if (!syncSamples.length) return null;
+  return syncSamples.reduce((best, sample) => sample.rtt < best.rtt ? sample : best).offset;
+}
+
+function sendToHost(message) {
+  if (!client?.up || !code) return false;
+  return client.publish(SSSS_RELAY.hostTopic(code), { ...message, from: phoneId });
+}
+
+function sendHello() {
+  sendToHost({ type: "hello" });
+  if (myTeam !== null) sendToHost({ type: "join", team: myTeam });
+  sendSync();
+}
+
+function sendSync() {
+  sendToHost({ type: "sync", t0: clock() });
+}
+
+function connectClient() {
+  client?.close();
+  const joinCode = code;
+  client = new SSSS_RELAY.RelayClient(SSSS_RELAY.BROKERS[brokerIndex], {
+    onMessage: (_, data) => {
+      if (code === joinCode) handleMessage(data);
+    },
+    onStatus: up => {
+      if (code !== joinCode) return;
+      if (up) sendHello();
+      else if (welcomed) connectionLost();
+    }
+  });
+  client.subscribe(SSSS_RELAY.phoneTopic(code, phoneId));
+  client.subscribe(SSSS_RELAY.allTopic(code));
+  clearTimeout(welcomeTimerId);
+  welcomeTimerId = setTimeout(welcomeTimedOut, WELCOME_TIMEOUT);
+}
+
+function welcomeTimedOut() {
+  if (welcomed || !code) return;
+  brokersTried += 1;
+  brokerIndex = (brokerIndex + 1) % SSSS_RELAY.BROKERS.length;
+  if (brokersTried < SSSS_RELAY.BROKERS.length) {
+    connectClient();
+    return;
+  }
+  client?.close();
+  client = null;
+  code = null;
+  saveSession();
+  showJoinError("Fandt intet spil med den kode. Tjek koden på skærmen, og at spillet er startet med buzzere.");
+  show("join");
+}
+
 function join(newCode) {
-  clearTimeout(reconnectTimerId);
   if (newCode !== code) {
     welcomed = false;
     teams = [];
   }
   code = newCode;
+  brokersTried = 0;
+  syncSamples = [];
+  offline = false;
   saveSession();
   showJoinError("");
   joinButton.disabled = true;
   joinButton.textContent = "Forbinder …";
-  if (!peer || peer.destroyed) {
-    peer = new Peer({ debug: 0 });
-    peer.on("open", openConnection);
-    peer.on("disconnected", () => {
-      if (!peer.destroyed) setTimeout(() => peer.disconnected && !peer.destroyed && peer.reconnect(), 2000);
-    });
-    peer.on("error", handlePeerError);
-  } else if (peer.open) {
-    openConnection();
-  }
-}
-
-function openConnection() {
-  if (!code) return;
-  const previous = connection;
-  connection = null;
-  previous?.close();
-  const conn = peer.connect(PEER_PREFIX + code, { reliable: true, serialization: "json" });
-  connection = conn;
-  conn.on("open", () => {
-    if (connection !== conn) return;
-    conn.send({ type: "hello" });
-    if (myTeam !== null) conn.send({ type: "join", team: myTeam });
-  });
-  conn.on("data", data => {
-    if (connection === conn) handleMessage(data);
-  });
-  const lost = () => {
-    if (connection !== conn) return;
-    connection = null;
-    connectionLost();
-  };
-  conn.on("close", lost);
-  conn.on("error", lost);
-}
-
-function handlePeerError(error) {
-  if (error.type === "peer-unavailable") {
-    if (!welcomed) {
-      showJoinError("Fandt intet spil med den kode. Tjek koden på skærmen.");
-      code = null;
-      saveSession();
-      show("join");
-    } else {
-      connectionLost();
-    }
-  } else if (error.type === "browser-incompatible") {
-    showJoinError("Denne browser understøtter ikke buzzere. Prøv Safari eller Chrome.");
-  } else if (!welcomed) {
-    showJoinError("Kunne ikke forbinde. Tjek internetforbindelsen, og prøv igen.");
-  } else {
-    connectionLost();
-  }
+  connectClient();
 }
 
 function connectionLost() {
-  if (!code || views.ended.hidden === false) return;
+  if (!code || views.ended.hidden === false || offline) return;
+  offline = true;
   buzzButton.disabled = true;
   buzzButton.textContent = "Vent";
   buzzButton.dataset.state = "offline";
   setStatus("Forbindelsen blev afbrudt – prøver igen …");
-  clearTimeout(reconnectTimerId);
-  reconnectTimerId = setTimeout(() => {
-    if (!code) return;
-    if (peer && !peer.destroyed && peer.open) openConnection();
-    else join(code);
-  }, 2500);
 }
+
+function hostHeard() {
+  lastHostAt = Date.now();
+  if (!offline) return;
+  offline = false;
+  if (current) renderState(current);
+  else setStatus("");
+}
+
+setInterval(() => {
+  if (!code || !welcomed) return;
+  const silence = Date.now() - lastHostAt;
+  if (silence > HOST_TIMEOUT * 2.5) {
+    // The broker may be down: try the other one (the game screen listens on all of them).
+    brokerIndex = (brokerIndex + 1) % SSSS_RELAY.BROKERS.length;
+    lastHostAt = Date.now() - HOST_TIMEOUT;
+    connectClient();
+  } else if (silence > HOST_TIMEOUT) {
+    connectionLost();
+    sendHello();
+  } else {
+    sendSync();
+  }
+}, SYNC_INTERVAL);
 
 function handleMessage(data) {
   if (!data || typeof data !== "object") return;
-  if (data.type === "welcome") {
+  if (data.type === "host") {
+    sendHello();
+    return;
+  }
+  if (data.type !== "ended") hostHeard();
+  if (data.type === "sync") {
+    const t1 = clock();
+    const t0 = Number(data.t0);
+    const hostTime = Number(data.t);
+    if (!Number.isFinite(t0) || !Number.isFinite(hostTime) || t1 < t0 || t1 - t0 > 5000) return;
+    syncSamples.push({ rtt: t1 - t0, offset: hostTime - (t0 + t1) / 2 });
+    if (syncSamples.length > SYNC_SAMPLES) syncSamples.shift();
+    if (syncSamples.length < 4) setTimeout(sendSync, 250);
+  } else if (data.type === "welcome") {
+    clearTimeout(welcomeTimerId);
     welcomed = true;
     teams = Array.isArray(data.teams) ? data.teams.slice(0, 8) : [];
     document.body.dataset.visualTheme = data.visualTheme === "classic" ? "classic" : "newyear";
@@ -162,9 +212,11 @@ function handleMessage(data) {
     code = null;
     myTeam = null;
     welcomed = false;
+    current = null;
     saveSession();
-    connection?.close();
-    connection = null;
+    clearTimeout(welcomeTimerId);
+    client?.close();
+    client = null;
     show("ended");
   }
 }
@@ -184,7 +236,7 @@ function renderTeams() {
       buzzButton.textContent = "Vent";
       setStatus("");
       show("buzz");
-      connection?.send({ type: "join", team: index });
+      sendToHost({ type: "join", team: index });
       requestWakeLock();
     });
     return button;
@@ -238,9 +290,10 @@ function renderState(next) {
 
 function buzz(event) {
   event?.preventDefault();
-  if (buzzButton.disabled || sentThisRound || current?.phase !== "open" || !connection?.open) return;
+  if (buzzButton.disabled || sentThisRound || current?.phase !== "open" || offline || !client?.up) return;
+  const offset = hostOffset();
   sentThisRound = true;
-  connection.send({ type: "buzz" });
+  sendToHost({ type: "buzz", at: offset === null ? null : clock() + offset });
   navigator.vibrate?.(40);
   buzzButton.disabled = true;
   buzzButton.dataset.state = "sent";
@@ -279,7 +332,7 @@ buzzButton.addEventListener("click", buzz);
 document.querySelector("#change-team").addEventListener("click", () => {
   myTeam = null;
   saveSession();
-  connection?.send({ type: "leave" });
+  sendToHost({ type: "leave" });
   renderTeams();
   show("team");
 });
@@ -294,16 +347,20 @@ document.querySelector("#rejoin").addEventListener("click", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
   if (myTeam !== null) requestWakeLock();
-  if (code && welcomed && !connection?.open) connectionLost();
+  if (code && welcomed) sendHello();
 });
 
-if (typeof Peer === "undefined") {
+window.addEventListener("pagehide", () => sendToHost({ type: "bye" }));
+
+if (typeof SSSS_RELAY === "undefined" || typeof WebSocket === "undefined") {
   showJoinError("Buzzeren kunne ikke indlæses. Tjek internetforbindelsen, og genindlæs siden.");
 } else {
   const session = loadSession();
+  phoneId = typeof session.phone === "string" && /^[a-z0-9]{12}$/.test(session.phone) ? session.phone : SSSS_RELAY.randomId(12);
   const fromUrl = normalizeCode(new URLSearchParams(location.search).get("kode"));
   const startCode = CODE_PATTERN.test(fromUrl) ? fromUrl : CODE_PATTERN.test(session.code || "") ? session.code : "";
   codeInput.value = startCode;
+  saveSession();
   if (startCode) {
     if (session.code === startCode && Number.isInteger(session.team)) myTeam = session.team;
     join(startCode);
