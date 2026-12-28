@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SexyLardi's Super Sjove Spørgeleg</title>
+  <link rel="stylesheet" href="styles.css?v=119">
+</head>
+<body>
+  <div class="sparkle-background" aria-hidden="true">
+    <span>✦</span><span>✧</span><span>✦</span><span>✧</span><span>✦</span><span>✧</span>
+  </div>
+  <main id="app"></main>
+  <p id="game-status" class="visually-hidden" role="status"></p>
+  <div id="effects" aria-hidden="true"></div>
+  <div class="corner-controls">
+    <button class="info-toggle fullscreen-toggle" id="fullscreen-toggle" type="button" aria-label="Fuld skærm" aria-pressed="false" title="Fuld skærm" hidden>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="fullscreen-enter" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>
+        <path class="fullscreen-exit" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>
+      </svg>
+    </button>
+    <button class="info-toggle" id="info-toggle" type="button" aria-label="Om spillet" aria-haspopup="dialog" aria-controls="info-dialog">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 11v6"/>
+        <path d="M12 7h.01" stroke-width="3"/>
+      </svg>
+    </button>
+    <div class="sound-controls" id="sound-controls">
+      <button class="sound-toggle" id="sound-toggle" type="button" aria-label="Lydindstillinger" aria-expanded="false" aria-controls="sound-panel">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+          <path class="sound-slash" d="M3 3l18 18"/>
+        </svg>
+      </button>
+      <div class="sound-panel" id="sound-panel" hidden>
+        <div class="sound-panel-inner">
+          <div class="sound-panel-heading">
+            <label for="sound-volume">Lydstyrke</label>
+            <output id="sound-volume-value" for="sound-volume">100%</output>
+          </div>
+          <input id="sound-volume" type="range" min="0" max="100" value="100">
+        </div>
+      </div>
+    </div>
+  </div>
+  <dialog class="confirmation-dialog info-dialog" id="info-dialog" aria-labelledby="info-title">
+    <p class="eyebrow">Om spillet</p>
+    <h2 id="info-title">SexyLardi's Super Sjove Spørgeleg</h2>
+    <dl class="info-facts">
+      <div><dt>Version</dt><dd>1.0</dd></div>
+      <div><dt>Udvikler</dt><dd>SexyLardi</dd></div>
+    </dl>
+    <h3>Godt at vide</h3>
+    <ul class="info-list">
+      <li>Dine quizzer og spil gemmes kun i denne browser på denne computer. Intet sendes nogen steder hen.</li>
+      <li>Hvis browserens data ryddes, forsvinder dine quizzer. Brug "Eksporter quiz" under "Rediger quiz" til at tage en sikkerhedskopi.</li>
+      <li>Spillet virker uden internet.</li>
+      <li>Under et spørgsmål: <kbd>Mellemrum</kbd> viser svaret, holdets nummer giver rigtigt, <kbd>Shift</kbd> + nummer giver forkert, og <kbd>0</kbd> giver ingen point.</li>
+      <li>Lydstyrken justeres med højttalerknappen nederst til højre.</li>
+    </ul>
+    <div class="dialog-actions">
+      <button class="primary" id="close-info" type="button">Luk</button>
+    </div>
+  </dialog>
+  <script src="themes.js?v=27"></script>
+  <script src="initial-state.js?v=6"></script>
+  <script src="app.js?v=129"></script>
+</body>
+</html>
