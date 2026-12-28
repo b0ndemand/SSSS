@@ -7,7 +7,7 @@ const SSSS_RELAY = (() => {
   ];
   const TOPIC_ROOT = "sssslardi-buzz/v1";
   const KEEP_ALIVE = 30;
-  const MAX_PAYLOAD = 4096;
+  const MAX_PAYLOAD = 65536;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 

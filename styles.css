@@ -1997,6 +1997,12 @@ body[data-visual-theme="classic"] .clue-stage {
 .buzz-callout .shortcut-hint { color: #5b6475; }
 .buzz-callout .shortcut-hint kbd { color: var(--navy); border-color: #c4933b; }
 
+.manual-teams { margin: 0 auto 14px; text-align: center; }
+.manual-teams p { margin: 0 0 8px; }
+.manual-team-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.manual-team { border-left: 6px solid var(--team-color); }
+#cancel-team-answer { margin-top: 10px; }
+
 .buzz-open {
   display: inline-flex;
   align-items: center;
@@ -2170,6 +2176,17 @@ body[data-visual-theme="classic"] .clue-stage {
 .buzz-phone-error { margin: 0; color: #a51f2b; font-weight: 700; }
 
 .buzz-team-picker { display: grid; gap: 10px; }
+.host-join-button { margin-top: 14px; }
+#host-login-form { display: grid; gap: 10px; }
+#host-password { width: 100%; padding: 10px; text-transform: uppercase; }
+.host-panel { text-align: left; }
+.host-panel h2 { text-align: center; }
+.host-answer { margin: 12px 0; padding: 12px; border-radius: 8px; background: #fff; overflow-wrap: anywhere; }
+.host-status { color: #a51f2b; }
+#host-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+#host-controls h4, #host-controls label { width: 100%; margin: 8px 0 0; }
+#host-controls label input { display: block; width: 100%; }
+.host-action { flex: 1 1 42%; min-height: 48px; }
 
 .buzz-team-choice {
   min-height: 60px;

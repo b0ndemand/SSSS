@@ -5,7 +5,7 @@ const HOST_TIMEOUT = 10000;
 const SYNC_INTERVAL = 3000;
 const SYNC_SAMPLES = 10;
 
-const views = ["join", "team", "buzz", "ended"].reduce((all, name) => {
+const views = ["join", "team", "buzz", "host-login", "host", "ended"].reduce((all, name) => {
   all[name] = document.querySelector(`#${name}-view`);
   return all;
 }, {});
@@ -32,6 +32,12 @@ let lastHostAt = 0;
 let offline = false;
 let syncSamples = [];
 let wakeLock = null;
+let hostCode = null;
+let pendingHostCode = null;
+let hostViewState = null;
+let hostLoginTimer = null;
+let allowBuzzers = true;
+let allowHost = false;
 
 function show(name) {
   Object.entries(views).forEach(([view, element]) => { element.hidden = view !== name; });
@@ -39,7 +45,7 @@ function show(name) {
 
 function saveSession() {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam, phone: phoneId }));
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, team: myTeam, phone: phoneId, hostCode }));
   } catch (_) {}
 }
 
@@ -82,7 +88,8 @@ function sendToHost(message) {
 
 function sendHello() {
   sendToHost({ type: "hello" });
-  if (myTeam !== null) sendToHost({ type: "join", team: myTeam });
+  if (hostCode) sendToHost({ type: "host-join", code: hostCode });
+  else if (myTeam !== null) sendToHost({ type: "join", team: myTeam });
   sendSync();
 }
 
@@ -129,6 +136,8 @@ function join(newCode) {
   if (newCode !== code) {
     welcomed = false;
     teams = [];
+    hostCode = null;
+    pendingHostCode = null;
   }
   code = newCode;
   brokersTried = 0;
@@ -148,6 +157,10 @@ function connectionLost() {
   buzzButton.textContent = "Vent";
   buzzButton.dataset.state = "offline";
   setStatus("Forbindelsen blev afbrudt – prøver igen …");
+  document.querySelector("#host-status").textContent = "Forbindelsen blev afbrudt – prøver igen …";
+  document.querySelector("#host-controls").replaceChildren();
+  document.querySelector("#host-answer").hidden = true;
+  hostViewState = null;
 }
 
 function hostHeard() {
@@ -193,11 +206,16 @@ function handleMessage(data) {
     clearTimeout(welcomeTimerId);
     welcomed = true;
     teams = Array.isArray(data.teams) ? data.teams.slice(0, 8) : [];
+    allowBuzzers = data.buzzers !== false;
+    allowHost = !!data.hostPhone;
     document.body.dataset.visualTheme = data.visualTheme === "classic" ? "classic" : "newyear";
     document.querySelector("#phone-title").textContent = String(data.quiz || "SexyLardi's Super Sjove Spørgeleg");
     joinButton.disabled = false;
     joinButton.textContent = "Deltag";
-    if (myTeam === null || myTeam >= teams.length) {
+    if (hostCode) {
+      show("host");
+      sendToHost({ type: "host-join", code: hostCode });
+    } else if (myTeam === null || myTeam >= teams.length) {
       myTeam = null;
       renderTeams();
       show("team");
@@ -208,11 +226,37 @@ function handleMessage(data) {
   } else if (data.type === "state") {
     if (data.team !== myTeam || myTeam === null) return;
     renderState(data);
+  } else if (data.type === "host-accepted") {
+    clearTimeout(hostLoginTimer);
+    hostCode = pendingHostCode || hostCode;
+    pendingHostCode = null;
+    myTeam = null;
+    saveSession();
+    document.querySelector("#host-login-button").disabled = false;
+    document.querySelector("#host-status").textContent = "";
+    show("host");
+    requestWakeLock();
+  } else if (data.type === "host-rejected") {
+    clearTimeout(hostLoginTimer);
+    hostCode = null;
+    pendingHostCode = null;
+    saveSession();
+    document.querySelector("#host-login-button").disabled = false;
+    document.querySelector("#host-error").textContent = "Forkert quizmasterkode. Prøv igen.";
+    document.querySelector("#host-error").hidden = false;
+    show("host-login");
+  } else if (data.type === "host-answer" && hostCode) {
+    renderHost(data);
+  } else if (data.type === "host-error" && hostCode) {
+    document.querySelector("#host-status").textContent = String(data.message || "Handlingen kunne ikke udføres.");
   } else if (data.type === "ended") {
     code = null;
     myTeam = null;
     welcomed = false;
     current = null;
+    hostCode = null;
+    pendingHostCode = null;
+    hostViewState = null;
     saveSession();
     clearTimeout(welcomeTimerId);
     client?.close();
@@ -222,7 +266,8 @@ function handleMessage(data) {
 }
 
 function renderTeams() {
-  teamList.replaceChildren(...teams.map((team, index) => {
+  document.querySelector("#team-view-title").textContent = allowBuzzers ? "Vælg jeres hold" : "Vælg rolle";
+  teamList.replaceChildren(...(allowBuzzers ? teams : []).map((team, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "buzz-team-choice team-colored";
@@ -241,6 +286,63 @@ function renderTeams() {
     });
     return button;
   }));
+  document.querySelector("#host-join").hidden = !allowHost;
+}
+
+function renderHost(data) {
+  const view = data.view;
+  if (!view || typeof view !== "object") return;
+  const snapshot = JSON.stringify({ view, answer: data.answer });
+  if (snapshot === hostViewState) return;
+  hostViewState = snapshot;
+  document.querySelector("#host-status").textContent = "";
+  document.querySelector("#host-view-title").textContent = String(view.title || "");
+  document.querySelector("#host-question").textContent = String(view.question || "");
+  const answer = document.querySelector("#host-answer");
+  answer.hidden = typeof data.answer !== "string";
+  document.querySelector("#host-answer-text").textContent = data.answer || "";
+  const selected = document.querySelector("#host-selected");
+  selected.hidden = !view.selected;
+  selected.textContent = view.selected ? `${view.selected} skal svare` : "";
+  const controls = document.querySelector("#host-controls");
+  controls.replaceChildren();
+  let group = "";
+  (Array.isArray(view.actions) ? view.actions : []).forEach(action => {
+    if (action.group && action.group !== group) {
+      group = action.group;
+      const heading = document.createElement("h4");
+      heading.textContent = String(group);
+      controls.appendChild(heading);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary host-action";
+    button.textContent = String(action.label);
+    button.addEventListener("click", () => {
+      if (offline || !sendToHost({ type: "host-action", action: action.id, screen: view.screen })) {
+        document.querySelector("#host-status").textContent = "Ingen forbindelse – prøv igen.";
+      }
+    });
+    controls.appendChild(button);
+  });
+  (Array.isArray(view.wagers) ? view.wagers : []).forEach(wager => {
+    const label = document.createElement("label");
+    label.textContent = `Indsats for ${wager.name} (maks. ${wager.max})`;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.max = String(wager.max);
+    input.step = "1";
+    input.value = String(wager.value);
+    input.addEventListener("change", () => {
+      if (!input.reportValidity()) return;
+      if (!sendToHost({ type: "host-wager", team: wager.team, value: input.value, screen: view.screen })) {
+        document.querySelector("#host-status").textContent = "Ingen forbindelse – prøv igen.";
+      }
+    });
+    label.appendChild(input);
+    controls.appendChild(label);
+  });
 }
 
 function renderMyTeam() {
@@ -318,6 +420,7 @@ joinForm.addEventListener("submit", event => {
     return;
   }
   myTeam = null;
+  hostCode = null;
   join(value);
 });
 
@@ -337,6 +440,37 @@ document.querySelector("#change-team").addEventListener("click", () => {
   show("team");
 });
 
+document.querySelector("#host-join").addEventListener("click", () => {
+  document.querySelector("#host-error").hidden = true;
+  show("host-login");
+  document.querySelector("#host-password").focus();
+});
+document.querySelector("#host-login-back").addEventListener("click", () => {
+  clearTimeout(hostLoginTimer);
+  pendingHostCode = null;
+  document.querySelector("#host-login-button").disabled = false;
+  renderTeams();
+  show("team");
+});
+document.querySelector("#host-login-form").addEventListener("submit", event => {
+  event.preventDefault();
+  pendingHostCode = document.querySelector("#host-password").value.trim().toUpperCase();
+  if (!pendingHostCode) return;
+  document.querySelector("#host-error").hidden = true;
+  if (sendToHost({ type: "host-join", code: pendingHostCode })) {
+    document.querySelector("#host-login-button").disabled = true;
+    clearTimeout(hostLoginTimer);
+    hostLoginTimer = setTimeout(() => {
+      document.querySelector("#host-login-button").disabled = false;
+      document.querySelector("#host-error").textContent = "Intet svar fra spillet. Tjek forbindelsen og prøv igen.";
+      document.querySelector("#host-error").hidden = false;
+    }, WELCOME_TIMEOUT);
+  } else {
+    document.querySelector("#host-error").textContent = "Ingen forbindelse – prøv igen.";
+    document.querySelector("#host-error").hidden = false;
+  }
+});
+
 document.querySelector("#rejoin").addEventListener("click", () => {
   codeInput.value = "";
   showJoinError("");
@@ -346,7 +480,7 @@ document.querySelector("#rejoin").addEventListener("click", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
-  if (myTeam !== null) requestWakeLock();
+  if (myTeam !== null || hostCode) requestWakeLock();
   if (code && welcomed) sendHello();
 });
 
@@ -362,7 +496,10 @@ if (typeof SSSS_RELAY === "undefined" || typeof WebSocket === "undefined") {
   codeInput.value = startCode;
   saveSession();
   if (startCode) {
-    if (session.code === startCode && Number.isInteger(session.team)) myTeam = session.team;
     join(startCode);
+    if (session.code === startCode) {
+      if (Number.isInteger(session.team)) myTeam = session.team;
+      if (typeof session.hostCode === "string") hostCode = session.hostCode;
+    }
   }
 }
