@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SexyLardi's Super Sjove Spørgeleg</title>
-  <link rel="stylesheet" href="styles.css?v=134">
+  <link rel="stylesheet" href="styles.css?v=136">
 </head>
 <body>
   <div class="sparkle-background" aria-hidden="true">
@@ -14,6 +14,10 @@
   <p id="game-status" class="visually-hidden" role="status"></p>
   <div id="effects" aria-hidden="true"></div>
   <div class="corner-controls">
+    <button class="info-toggle buzz-open" id="buzz-open" type="button" aria-label="Enheder" aria-haspopup="dialog" aria-controls="buzz-dialog" title="Enheder" hidden>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+      <span class="buzz-open-count" aria-hidden="true"></span>
+    </button>
     <button class="info-toggle fullscreen-toggle" id="fullscreen-toggle" type="button" aria-label="Fuld skærm" aria-pressed="false" title="Fuld skærm" hidden>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path class="fullscreen-enter" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>
@@ -80,10 +84,10 @@
       <button class="primary" id="close-buzz" type="button">Luk</button>
     </div>
   </dialog>
-  <script src="relay.js?v=2"></script>
+  <script src="relay.js?v=3"></script>
   <script src="vendor/qrcode.min.js?v=1.4.4"></script>
   <script src="themes.js?v=27"></script>
   <script src="initial-state.js?v=6"></script>
-  <script src="app.js?v=154"></script>
+  <script src="app.js?v=156"></script>
 </body>
 </html>

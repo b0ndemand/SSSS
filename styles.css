@@ -84,7 +84,7 @@ button:not(:disabled):active { transform: translateY(1px); }
 
 .sound-controls { position: relative; }
 
-.info-toggle {
+.info-toggle, .sound-toggle {
   display: grid;
   place-items: center;
   width: 40px;
@@ -98,31 +98,16 @@ button:not(:disabled):active { transform: translateY(1px); }
   box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
 }
 
-.info-toggle svg { width: 22px; height: 22px; }
+.info-toggle svg, .sound-toggle svg { width: 22px; height: 22px; }
 .fullscreen-toggle svg { width: 20px; height: 20px; }
 .fullscreen-exit { display: none; }
 .fullscreen-toggle[aria-pressed="true"] .fullscreen-enter { display: none; }
 .fullscreen-toggle[aria-pressed="true"] .fullscreen-exit { display: inline; }
 
-.sound-toggle {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border: 2px solid var(--gold);
-  border-radius: 999px;
-  background: var(--navy);
-  color: var(--white);
-  padding: 0;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
-}
-
 .sound-toggle.is-muted {
   border-color: #aeb6dd;
   background: #30394e;
 }
-
-.sound-toggle svg { width: 28px; height: 28px; }
 
 .sound-slash {
   display: none;
@@ -1993,19 +1978,19 @@ body[data-visual-theme="classic"] .clue-stage {
 #pass-clue { margin-top: 10px; }
 
 .buzz-open {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  position: relative;
 }
 
-.buzz-open svg { flex: none; }
-
 .buzz-open-count {
-  padding: 1px 8px;
+  position: absolute;
+  top: -6px;
+  right: -9px;
+  padding: 1px 3px;
   border-radius: 999px;
-  background: rgba(246, 202, 112, .2);
-  color: var(--gold);
+  background: var(--gold);
+  color: var(--navy);
+  font-size: .6rem;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2261,6 +2246,18 @@ body[data-visual-theme="classic"] .clue-stage {
 .buzz-button:disabled:active { transform: none; }
 
 .buzz-message { min-height: 1.5em; margin: 0; font-size: 1.25rem; font-weight: 700; }
+
+.buzz-recording {
+  width: min(100%, 360px);
+  padding: 12px;
+  border: 1px solid rgba(255, 248, 232, .5);
+  border-radius: var(--control-radius);
+  background: rgba(16, 30, 62, .7);
+}
+.buzz-recording summary { cursor: pointer; font-weight: 700; }
+.buzz-recording p { margin: 10px 0; font-size: .9rem; }
+.buzz-recording audio { display: block; width: 100%; margin-top: 10px; }
+.buzz-recording #sound-status:empty { display: none; }
 
 .buzz-link {
   padding: 8px 12px;

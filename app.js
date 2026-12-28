@@ -980,7 +980,8 @@ function motionAllowed() {
 function showScreen(markup) {
   hostScreenId += 1;
   const app = document.querySelector("#app");
-  const restoreFocus = app.contains(document.activeElement) || app.inert;
+  const restoreFocus = app.contains(document.activeElement) ||
+    document.activeElement === document.querySelector("#buzz-open") || app.inert;
   clearTimeout(celebrationTimerId);
   clearTimeout(scoreFeedbackTimerId);
   scoreFeedbackTimerId = null;
@@ -993,6 +994,7 @@ function showScreen(markup) {
   document.querySelector("#effects").replaceChildren();
   document.querySelector("#game-status").textContent = "";
   app.innerHTML = markup;
+  updateBuzzUi();
   if (restoreFocus) app.querySelector("h1").focus();
 }
 
@@ -1148,6 +1150,8 @@ const buzzer = {
   phase: "idle",
   buzzedTeam: null,
   lockedOut: new Set(),
+  sounds: new Map(),
+  soundRequests: new Map(),
   onBuzz: null,
   openedAt: 0,
   pending: new Map(),
@@ -1261,6 +1265,8 @@ function stopBuzzers() {
   buzzer.phase = "idle";
   buzzer.buzzedTeam = null;
   buzzer.lockedOut.clear();
+  buzzer.sounds.clear();
+  buzzer.soundRequests.clear();
   buzzer.onBuzz = null;
   if (clients.length) setTimeout(() => clients.forEach(client => client.close()), 400);
   updateBuzzUi();
@@ -1298,6 +1304,90 @@ function broadcastBuzzState() {
   buzzer.connections.forEach(connection => sendBuzz(connection, buzzStateFor(connection)));
 }
 
+async function receiveBuzzSound(connection, data) {
+  const id = data.id;
+  if (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id)) return;
+  const reject = message => sendBuzz(connection, { type: "buzz-sound-result", id, ok: false, message });
+  const team = connection.teamIndex;
+  if (!state.game.buzzers || !Number.isInteger(team) || team < 0 || team >= state.players.length) {
+    reject("Vælg et hold, før I sender en buzzerlyd.");
+    return;
+  }
+  const code = buzzer.code;
+  const request = {};
+  connection.soundRequest = request;
+  buzzer.soundRequests.set(team, request);
+  const currentRequest = () => buzzer.connections.has(connection) && buzzer.code === code &&
+    connection.teamIndex === team && connection.soundRequest === request && buzzer.soundRequests.get(team) === request;
+  if (typeof data.sound !== "string" || !data.sound ||
+      data.sound.length > Math.ceil(SSSS_RELAY.SOUND_MAX_BYTES / 3) * 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(data.sound)) {
+    reject("Optagelsen er ugyldig eller for stor. Prøv en kortere lyd.");
+    return;
+  }
+  try {
+    const raw = atob(data.sound);
+    if (raw.length > SSSS_RELAY.SOUND_MAX_BYTES) {
+      reject("Optagelsen er for stor. Prøv en kortere lyd.");
+      return;
+    }
+    const context = getAudioContext();
+    if (!context) {
+      reject("Spillets enhed understøtter ikke optagede buzzerlyde.");
+      return;
+    }
+    const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+    const sound = await context.decodeAudioData(bytes.buffer);
+    if (!currentRequest()) return;
+    if (!sound.duration || sound.duration > SSSS_RELAY.SOUND_MAX_DURATION_MS / 1000 + 1) {
+      reject("Optagelsen er for lang. Prøv en kortere lyd.");
+      return;
+    }
+    buzzer.sounds.set(team, sound);
+    sendBuzz(connection, { type: "buzz-sound-result", id, ok: true });
+  } catch (error) {
+    console.warn("Buzzerlyden kunne ikke indlæses.", error);
+    if (currentRequest()) reject("Spillets enhed kunne ikke indlæse lyden. Prøv en anden optagelse.");
+  }
+}
+
+function playBuzzSound(team) {
+  const sound = buzzer.sounds.get(team);
+  if (!sound) {
+    scheduleSound("buzz");
+    return;
+  }
+  if (!soundsEnabled()) return;
+  try {
+    const context = getAudioContext();
+    if (!context) {
+      scheduleSound("buzz");
+      return;
+    }
+    const play = () => {
+      if (!soundsEnabled()) return;
+      try {
+        const source = context.createBufferSource();
+        source.buffer = sound;
+        source.connect(masterGain);
+        source.start();
+      } catch (error) {
+        console.warn("Buzzerlyden kunne ikke afspilles.", error);
+        scheduleSound("buzz");
+      }
+    };
+    if (context.state === "suspended") {
+      context.resume().then(play).catch(error => {
+        console.warn("Buzzerlyden kunne ikke afspilles.", error);
+        scheduleSound("buzz");
+      });
+    } else play();
+  } catch (error) {
+    console.warn("Buzzerlyden kunne ikke afspilles.", error);
+    scheduleSound("buzz");
+  }
+}
+
 function handleBuzzMessage(connection, data) {
   if (!buzzer.connections.has(connection) || !data || typeof data !== "object" || !state.game) return;
   if (data.type === "hello") {
@@ -1309,6 +1399,7 @@ function handleBuzzMessage(connection, data) {
       sendBuzz(connection, { type: "host-rejected" });
       return;
     }
+    connection.soundRequest = null;
     connection.teamIndex = null;
     connection.host = true;
     connection.lastHostPayload = null;
@@ -1342,6 +1433,7 @@ function handleBuzzMessage(connection, data) {
     const team = Number(data.team);
     if (!Number.isInteger(team) || team < 0 || team >= state.players.length) return;
     const changed = connection.teamIndex !== team;
+    if (changed) connection.soundRequest = null;
     connection.host = false;
     connection.teamIndex = team;
     sendBuzz(connection, buzzStateFor(connection));
@@ -1350,10 +1442,13 @@ function handleBuzzMessage(connection, data) {
       updateBuzzUi();
     }
   } else if (data.type === "leave") {
+    connection.soundRequest = null;
     connection.teamIndex = null;
     connection.host = false;
     sendBuzz(connection, buzzStateFor(connection));
     updateBuzzUi();
+  } else if (data.type === "buzz-sound") {
+    receiveBuzzSound(connection, data);
   } else if (data.type === "sync") {
     const t0 = Number(data.t0);
     if (Number.isFinite(t0)) sendBuzz(connection, { type: "sync", t0, t: buzzClock() });
@@ -1515,10 +1610,15 @@ function updateBuzzUi() {
   const joined = joinedBuzzTeams();
   const openButton = document.querySelector("#buzz-open");
   const hostConnected = [...buzzer.connections].some(connection => connection.host);
-  if (openButton && state.game) {
-    const connected = (state.game.buzzers ? joined.size : 0) + (state.game.hostPhone && hostConnected ? 1 : 0);
-    const total = (state.game.buzzers ? state.players.length : 0) + (state.game.hostPhone ? 1 : 0);
+  if (openButton) {
+    const game = state.game;
+    openButton.hidden = !game || !(game.buzzers || game.hostPhone) ||
+      buzzer.status === "unavailable" || !document.querySelector(".board-screen");
+    const connected = (game?.buzzers ? joined.size : 0) + (game?.hostPhone && hostConnected ? 1 : 0);
+    const total = (game?.buzzers ? state.players.length : 0) + (game?.hostPhone ? 1 : 0);
     openButton.querySelector(".buzz-open-count").textContent = `${connected}/${total}`;
+    openButton.setAttribute("aria-label", `Enheder: ${connected} af ${total} forbundet`);
+    openButton.title = `Enheder: ${connected} af ${total} forbundet`;
   }
   const indicator = document.querySelector("#buzz-indicator");
   if (indicator) indicator.hidden = buzzer.phase !== "open" || !joined.size;
@@ -1589,6 +1689,10 @@ function openBuzzDialog({ beforeBoard = false } = {}) {
 
 function setupBuzzDialog() {
   const dialog = document.querySelector("#buzz-dialog");
+  document.querySelector("#buzz-open").addEventListener("click", () => {
+    if (document.querySelector(".tile-zoom, .skaal-overlay")) return;
+    openBuzzDialog();
+  });
   document.querySelector("#close-buzz").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", event => {
     const box = dialog.getBoundingClientRect();
@@ -1607,7 +1711,7 @@ function setupBuzzDialog() {
       return;
     }
     const openButton = document.querySelector("#buzz-open");
-    if (openButton) openButton.focus();
+    if (openButton && !openButton.hidden) openButton.focus();
   });
 }
 
@@ -1973,21 +2077,12 @@ function renderBoard({ intro = false } = {}) {
       </div>
       <div class="board-actions">
         ${state.game.lastScore ? `<button class="secondary" id="undo-score">Fortryd seneste spørgsmål</button>` : ""}
-        ${(state.game.buzzers || state.game.hostPhone) && buzzer.status !== "unavailable" ? `<button class="secondary buzz-open" id="buzz-open" aria-haspopup="dialog">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
-          Enheder <span class="buzz-open-count">0/${(state.game.buzzers ? state.players.length : 0) + (state.game.hostPhone ? 1 : 0)}</span>
-        </button>` : ""}
         <button class="secondary" id="finish-game">${t("finishGame")}</button>
       </div>
     </section>
   `);
   updateBoardOverflow();
   updateBuzzUi();
-  document.querySelector("#buzz-open")?.addEventListener("click", () => {
-    if (document.querySelector(".tile-zoom, .skaal-overlay")) return;
-    openBuzzDialog();
-  });
-
   document.querySelectorAll(".clue-button:not(.used)").forEach(button => {
     button.addEventListener("click", () => {
       if (document.querySelector(".tile-zoom, .skaal-overlay")) return;
@@ -2197,12 +2292,13 @@ function renderClue(categoryIndex, clueIndex) {
     }, feedbackMs);
   }
 
-  function selectAnsweringTeam(team) {
+  function selectAnsweringTeam(team, fromBuzzer = true) {
     hostScreenId += 1;
     answeringTeam = team;
     clueTimerControl.pause("buzz");
     document.querySelector(".clue-text").classList.add("clue-text--shown");
-    scheduleSound("buzz");
+    if (fromBuzzer) playBuzzSound(team);
+    else scheduleSound("buzz");
     const player = state.players[team];
     const callout = document.querySelector("#buzz-callout");
     callout.style.setProperty("--team-color", playerColor(player, team));
@@ -2234,7 +2330,7 @@ function renderClue(categoryIndex, clueIndex) {
       buzzer.buzzedTeam = team;
       broadcastBuzzState();
       updateBuzzUi();
-      selectAnsweringTeam(team);
+      selectAnsweringTeam(team, false);
     });
   });
 

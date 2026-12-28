@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101e3e">
   <title>Buzzer – SexyLardi's Super Sjove Spørgeleg</title>
-  <link rel="stylesheet" href="styles.css?v=134">
+  <link rel="stylesheet" href="styles.css?v=136">
 </head>
 <body class="buzz-page">
   <main class="buzz-phone">
@@ -44,6 +44,14 @@
       <p class="buzz-my-team team-colored" id="my-team"><span id="my-team-name"></span> <strong id="my-team-score"></strong></p>
       <button class="buzz-button" id="buzz-button" type="button" disabled>Vent</button>
       <p class="buzz-message" id="buzz-message" role="status"></p>
+      <details class="buzz-recording">
+        <summary>Optag jeres buzzerlyd</summary>
+        <p>Optag op til 2 sekunder. Lyden sendes via offentlige forbindelsestjenester. Uden en bekræftet lyd bruges standardlyden eller en tidligere optagelse.</p>
+        <button class="secondary" id="record-sound" type="button">Optag lyd</button>
+        <button class="secondary" id="retry-sound" type="button" hidden>Send igen</button>
+        <audio id="sound-preview" controls hidden></audio>
+        <p id="sound-status" role="status" aria-live="polite"></p>
+      </details>
       <button class="buzz-link" id="change-team" type="button">Skift hold</button>
     </section>
 
@@ -53,7 +61,7 @@
       <button class="primary" id="rejoin" type="button">Deltag i et nyt spil</button>
     </section>
   </main>
-  <script src="relay.js?v=2"></script>
-  <script src="buzz.js?v=7"></script>
+  <script src="relay.js?v=3"></script>
+  <script src="buzz.js?v=8"></script>
 </body>
 </html>

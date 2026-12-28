@@ -8,6 +8,8 @@ const SSSS_RELAY = (() => {
   const TOPIC_ROOT = "sssslardi-buzz/v1";
   const KEEP_ALIVE = 30;
   const MAX_PAYLOAD = 65536;
+  const SOUND_MAX_BYTES = 32768;
+  const SOUND_MAX_DURATION_MS = 2000;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -199,6 +201,8 @@ const SSSS_RELAY = (() => {
     TOPIC_ROOT,
     RelayClient,
     randomId,
+    SOUND_MAX_BYTES,
+    SOUND_MAX_DURATION_MS,
     hostTopic: code => `${TOPIC_ROOT}/${code}/h`,
     allTopic: code => `${TOPIC_ROOT}/${code}/all`,
     phoneTopic: (code, phone) => `${TOPIC_ROOT}/${code}/p/${phone}`

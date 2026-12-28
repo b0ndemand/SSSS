@@ -16,6 +16,10 @@ const joinError = document.querySelector("#join-error");
 const teamList = document.querySelector("#team-list");
 const buzzButton = document.querySelector("#buzz-button");
 const buzzMessage = document.querySelector("#buzz-message");
+const recordButton = document.querySelector("#record-sound");
+const retrySoundButton = document.querySelector("#retry-sound");
+const soundPreview = document.querySelector("#sound-preview");
+const soundStatus = document.querySelector("#sound-status");
 
 let client = null;
 let brokerIndex = 0;
@@ -38,6 +42,14 @@ let hostViewState = null;
 let hostLoginTimer = null;
 let allowBuzzers = true;
 let allowHost = false;
+let recorder = null;
+let recordingStream = null;
+let recordingTimer = null;
+let recordingGeneration = 0;
+let recordedSound = null;
+let previewUrl = null;
+let pendingSoundId = null;
+let soundTimer = null;
 
 function show(name) {
   Object.entries(views).forEach(([view, element]) => { element.hidden = view !== name; });
@@ -89,8 +101,138 @@ function sendToHost(message) {
 function sendHello() {
   sendToHost({ type: "hello" });
   if (isHost) sendToHost({ type: "host-join" });
-  else if (myTeam !== null) sendToHost({ type: "join", team: myTeam });
+  else if (myTeam !== null) {
+    sendToHost({ type: "join", team: myTeam });
+    if (recordedSound?.team === myTeam) sendRecordedSound();
+  }
   sendSync();
+}
+
+function stopRecordingStream() {
+  recordingStream?.getTracks().forEach(track => track.stop());
+  recordingStream = null;
+}
+
+function cancelCapture(message = "") {
+  recordingGeneration += 1;
+  clearTimeout(recordingTimer);
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+  recorder = null;
+  stopRecordingStream();
+  recordButton.disabled = false;
+  recordButton.textContent = recordedSound ? "Optag igen" : "Optag lyd";
+  if (message) soundStatus.textContent = message;
+}
+
+function clearRecordedSound() {
+  cancelCapture();
+  clearTimeout(soundTimer);
+  pendingSoundId = null;
+  recordedSound = null;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  soundPreview.removeAttribute("src");
+  soundPreview.hidden = true;
+  retrySoundButton.hidden = true;
+  soundStatus.textContent = "";
+  recordButton.textContent = "Optag lyd";
+}
+
+function sendRecordedSound() {
+  if (!recordedSound || recordedSound.team !== myTeam) return;
+  clearTimeout(soundTimer);
+  const id = SSSS_RELAY.randomId(12);
+  pendingSoundId = id;
+  if (!sendToHost({ type: "buzz-sound", id, sound: recordedSound.data })) {
+    pendingSoundId = null;
+    retrySoundButton.hidden = false;
+    soundStatus.textContent = "Ingen forbindelse. Lyden er ikke sendt – prøv igen.";
+    return;
+  }
+  retrySoundButton.hidden = true;
+  soundStatus.textContent = "Sender lyd til spillet …";
+  soundTimer = setTimeout(() => {
+    if (pendingSoundId !== id) return;
+    pendingSoundId = null;
+    retrySoundButton.hidden = false;
+    soundStatus.textContent = "Intet svar fra spillet. Lyden er ikke bekræftet – prøv igen.";
+  }, WELCOME_TIMEOUT);
+}
+
+async function recordSound() {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    soundStatus.textContent = "Denne browser understøtter ikke lydoptagelse.";
+    return;
+  }
+  const generation = ++recordingGeneration;
+  const team = myTeam;
+  recordButton.disabled = true;
+  soundStatus.textContent = "Giv adgang til mikrofonen for at optage.";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (generation !== recordingGeneration || team !== myTeam) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    recordingStream = stream;
+    const currentRecorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+    recorder = currentRecorder;
+    const chunks = [];
+    currentRecorder.ondataavailable = event => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    currentRecorder.onerror = () => {
+      if (generation !== recordingGeneration) return;
+      cancelCapture("Optagelsen mislykkedes. Prøv igen.");
+    };
+    currentRecorder.onstop = async () => {
+      if (generation !== recordingGeneration) return;
+      clearTimeout(recordingTimer);
+      recorder = null;
+      stopRecordingStream();
+      const blob = new Blob(chunks, { type: currentRecorder.mimeType });
+      if (!blob.size || blob.size > SSSS_RELAY.SOUND_MAX_BYTES) {
+        recordButton.disabled = false;
+        recordButton.textContent = recordedSound ? "Optag igen" : "Optag lyd";
+        soundStatus.textContent = "Optagelsen er tom eller for stor. Prøv en kortere lyd.";
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        if (generation !== recordingGeneration || team !== myTeam) return;
+        const data = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(blob);
+        soundPreview.src = previewUrl;
+        soundPreview.hidden = false;
+        recordedSound = { team, data };
+        recordButton.disabled = false;
+        recordButton.textContent = "Optag igen";
+        sendRecordedSound();
+      } catch (error) {
+        console.warn("Buzzerlyden kunne ikke læses.", error);
+        if (generation !== recordingGeneration) return;
+        recordButton.disabled = false;
+        recordButton.textContent = recordedSound ? "Optag igen" : "Optag lyd";
+        soundStatus.textContent = "Optagelsen kunne ikke læses. Prøv igen.";
+      }
+    };
+    currentRecorder.start();
+    recordButton.disabled = false;
+    recordButton.textContent = "Stop optagelse";
+    soundStatus.textContent = "Optager …";
+    recordingTimer = setTimeout(() => {
+      if (currentRecorder.state === "recording") currentRecorder.stop();
+    }, SSSS_RELAY.SOUND_MAX_DURATION_MS);
+  } catch (error) {
+    if (generation !== recordingGeneration) return;
+    console.warn("Mikrofonen kunne ikke startes.", error);
+    cancelCapture("Mikrofonen kunne ikke startes. Tjek tilladelsen, og prøv igen.");
+  }
 }
 
 function sendSync() {
@@ -134,6 +276,7 @@ function welcomeTimedOut() {
 
 function join(newCode) {
   if (newCode !== code) {
+    clearRecordedSound();
     welcomed = false;
     teams = [];
     isHost = false;
@@ -155,6 +298,12 @@ function join(newCode) {
 function connectionLost() {
   if (!code || views.ended.hidden === false || offline) return;
   offline = true;
+  if (pendingSoundId) {
+    clearTimeout(soundTimer);
+    pendingSoundId = null;
+    retrySoundButton.hidden = false;
+    soundStatus.textContent = "Forbindelsen blev afbrudt. Lyden er ikke bekræftet.";
+  }
   buzzButton.disabled = true;
   buzzButton.textContent = "Vent";
   buzzButton.dataset.state = "offline";
@@ -218,6 +367,7 @@ function handleMessage(data) {
       show("host");
       sendToHost({ type: "host-join" });
     } else if (myTeam === null || myTeam >= teams.length) {
+      clearRecordedSound();
       isHost = false;
       myTeam = null;
       renderTeams();
@@ -229,11 +379,19 @@ function handleMessage(data) {
   } else if (data.type === "state") {
     if (data.team !== myTeam || myTeam === null) return;
     renderState(data);
+  } else if (data.type === "buzz-sound-result") {
+    if (!pendingSoundId || data.id !== pendingSoundId) return;
+    clearTimeout(soundTimer);
+    pendingSoundId = null;
+    retrySoundButton.hidden = data.ok === true;
+    soundStatus.textContent = data.ok === true ? "Buzzerlyden er klar på spillets enhed."
+      : String(data.message || "Lyden kunne ikke sendes. Prøv igen.");
   } else if (data.type === "host-accepted") {
     if (!pendingHost && !isHost) return;
     clearTimeout(hostLoginTimer);
     pendingHost = false;
     isHost = true;
+    clearRecordedSound();
     myTeam = null;
     saveSession();
     document.querySelector("#host-join").disabled = false;
@@ -257,6 +415,7 @@ function handleMessage(data) {
   } else if (data.type === "host-error" && isHost) {
     document.querySelector("#host-status").textContent = String(data.message || "Handlingen kunne ikke udføres.");
   } else if (data.type === "ended") {
+    clearRecordedSound();
     code = null;
     myTeam = null;
     welcomed = false;
@@ -283,6 +442,7 @@ function renderTeams() {
     button.style.setProperty("--team-color", /^#[0-9a-f]{6}$/i.test(team.color) ? team.color : "#3478db");
     button.textContent = String(team.name || `Hold ${index + 1}`);
     button.addEventListener("click", () => {
+      clearRecordedSound();
       pendingHost = false;
       clearTimeout(hostLoginTimer);
       document.querySelector("#host-join").disabled = false;
@@ -463,8 +623,11 @@ codeInput.addEventListener("input", () => {
 
 buzzButton.addEventListener("pointerdown", buzz);
 buzzButton.addEventListener("click", buzz);
+recordButton.addEventListener("click", recordSound);
+retrySoundButton.addEventListener("click", sendRecordedSound);
 
 document.querySelector("#change-team").addEventListener("click", () => {
+  clearRecordedSound();
   myTeam = null;
   saveSession();
   sendToHost({ type: "leave" });
@@ -498,12 +661,18 @@ document.querySelector("#rejoin").addEventListener("click", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible") {
+    if (recorder || recordButton.disabled) cancelCapture("Optagelsen blev afbrudt.");
+    return;
+  }
   if (myTeam !== null || isHost) requestWakeLock();
   if (code && welcomed) sendHello();
 });
 
-window.addEventListener("pagehide", () => sendToHost({ type: "bye" }));
+window.addEventListener("pagehide", () => {
+  clearRecordedSound();
+  sendToHost({ type: "bye" });
+});
 
 if (typeof SSSS_RELAY === "undefined" || typeof WebSocket === "undefined") {
   showJoinError("Buzzeren kunne ikke indlæses. Tjek internetforbindelsen, og genindlæs siden.");
