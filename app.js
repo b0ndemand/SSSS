@@ -1507,8 +1507,11 @@ function resetBuzzRound() {
 function updateBuzzUi() {
   const joined = joinedBuzzTeams();
   const openButton = document.querySelector("#buzz-open");
+  const hostConnected = [...buzzer.connections].some(connection => connection.host);
   if (openButton && state.game) {
-    openButton.querySelector(".buzz-open-count").textContent = `${joined.size}/${state.players.length}`;
+    const connected = (state.game.buzzers ? joined.size : 0) + (state.game.hostPhone && hostConnected ? 1 : 0);
+    const total = (state.game.buzzers ? state.players.length : 0) + (state.game.hostPhone ? 1 : 0);
+    openButton.querySelector(".buzz-open-count").textContent = `${connected}/${total}`;
   }
   const indicator = document.querySelector("#buzz-indicator");
   if (indicator) indicator.hidden = buzzer.phase !== "open" || !joined.size;
@@ -1524,11 +1527,9 @@ function updateBuzzUi() {
   const status = dialog.querySelector("#buzz-status");
   status.textContent = statusText;
   status.dataset.status = buzzer.status;
-  dialog.querySelector("#host-connected").textContent =
-    [...buzzer.connections].some(connection => connection.host) ? "Quizmaster forbundet" : "Quizmaster ikke forbundet";
   const counts = state.players.map((_, index) =>
     [...buzzer.connections].filter(connection => connection.teamIndex === index).length);
-  dialog.querySelector("#buzz-teams").innerHTML = state.players.map((player, index) => `
+  const teams = state.game.buzzers ? state.players.map((player, index) => `
     <li class="team-colored${counts[index] ? " is-connected" : ""}" style="--team-color: ${playerColor(player, index)}">
       <span class="buzz-team-dot" aria-hidden="true"></span>
       <span class="buzz-team-name">${escapeHtml(player.name)}</span>
@@ -1536,7 +1537,15 @@ function updateBuzzUi() {
         ? `Forbundet${counts[index] > 1 ? ` (${counts[index]} telefoner)` : ""}`
         : "Ikke forbundet"}</span>
     </li>
-  `).join("");
+  `).join("") : "";
+  const host = state.game.hostPhone ? `
+    <li class="team-colored${hostConnected ? " is-connected" : ""}" style="--team-color: var(--gold)">
+      <span class="buzz-team-dot" aria-hidden="true"></span>
+      <span class="buzz-team-name">Quizmaster</span>
+      <span class="buzz-team-state" role="status">${hostConnected ? "Forbundet" : "Ikke forbundet"}</span>
+    </li>
+  ` : "";
+  dialog.querySelector("#buzz-teams").innerHTML = teams + host;
 }
 
 function renderBuzzDialog() {
@@ -1546,8 +1555,7 @@ function renderBuzzDialog() {
   const shortUrl = buzzJoinUrl("").replace(/^https?:\/\//, "");
   dialog.querySelector("#buzz-code").textContent = code;
   dialog.querySelector("#buzz-url").textContent = shortUrl;
-  dialog.querySelector("#host-setup").hidden = !state.game.hostPhone;
-  dialog.querySelector("#buzz-teams").hidden = !state.game.buzzers;
+  dialog.querySelector("#buzz-teams").hidden = !state.game.buzzers && !state.game.hostPhone;
   const qrBox = dialog.querySelector("#buzz-qr");
   if (typeof qrcode === "function" && code) {
     const qr = qrcode(0, "M");
@@ -1579,7 +1587,10 @@ function setupBuzzDialog() {
     const box = dialog.getBoundingClientRect();
     const outside = event.clientX < box.left || event.clientX > box.right
       || event.clientY < box.top || event.clientY > box.bottom;
-    if (event.target === dialog && outside) dialog.close();
+    if (dialog.dataset.beforeBoard !== "true" && event.target === dialog && outside) dialog.close();
+  });
+  dialog.addEventListener("cancel", event => {
+    if (dialog.dataset.beforeBoard === "true") event.preventDefault();
   });
   dialog.addEventListener("close", () => {
     if (dialog.dataset.beforeBoard === "true") {
@@ -1651,8 +1662,8 @@ function renderSetup() {
       <label class="buzz-option">
         <input type="checkbox" id="use-host-phone" ${state.useHostPhone ? "checked" : ""}>
         <span class="buzz-option-text">
-          <strong>Vis svaret på quizmasterens telefon</strong>
-          <small>Quizmasteren forbinder med spilkoden. Alle med koden kan vælge quizmaster, se svar og styre spillet. Kræver internet.</small>
+          <strong>Brug telefon som quizmaster fjernbetjening</strong>
+          <small>Vælg spørgsmål og hold, se svarene og styr point fra telefonen.</small>
         </span>
       </label>
       <div class="setup-actions">
@@ -1957,7 +1968,7 @@ function renderBoard({ intro = false } = {}) {
         ${state.game.lastScore ? `<button class="secondary" id="undo-score">Fortryd seneste spørgsmål</button>` : ""}
         ${(state.game.buzzers || state.game.hostPhone) && buzzer.status !== "unavailable" ? `<button class="secondary buzz-open" id="buzz-open" aria-haspopup="dialog">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
-          Telefoner <span class="buzz-open-count">0/${state.players.length}</span>
+          Enheder <span class="buzz-open-count">0/${(state.game.buzzers ? state.players.length : 0) + (state.game.hostPhone ? 1 : 0)}</span>
         </button>` : ""}
         <button class="secondary" id="finish-game">${t("finishGame")}</button>
       </div>
