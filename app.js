@@ -50,6 +50,11 @@ const SOUND_PATTERNS = {
     { delay: 0, frequency: 880, duration: .055, volume: .025, attack: .006 }
   ],
   skaal: [],
+  buzz: [
+    { delay: 0, frequency: 784, duration: .14, volume: .05, attack: .005 },
+    { delay: .07, frequency: 1175, duration: .14, volume: .05, attack: .005 },
+    { delay: .14, frequency: 1568, duration: .36, volume: .045, attack: .005 }
+  ],
   victory: [
     { delay: 0, frequency: 392, duration: .3, volume: .04 },
     { delay: 0, frequency: 494, duration: .3, volume: .025 },
@@ -974,6 +979,8 @@ function showScreen(markup) {
   clearTimeout(celebrationTimerId);
   clueTimerControl = null;
   screenKeyHandler = null;
+  syncBuzzers();
+  resetBuzzRound();
   app.inert = false;
   document.querySelector("#effects").replaceChildren();
   document.querySelector("#game-status").textContent = "";
@@ -1147,6 +1154,321 @@ function showFinaleSplash() {
   document.querySelector("#effects").appendChild(splash);
 }
 
+const BUZZ_PEER_PREFIX = "sssslardi-buzz-";
+const BUZZ_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const BUZZ_CODE_LENGTH = 4;
+const BUZZ_MAX_CONNECTIONS = 40;
+const PUBLIC_GAME_URL = "https://b0ndemand.github.io/SSSS/";
+
+const buzzer = {
+  peer: null,
+  code: null,
+  status: "off",
+  connections: new Set(),
+  phase: "idle",
+  buzzedTeam: null,
+  lockedOut: new Set(),
+  onBuzz: null,
+  attempts: 0,
+  retryTimerId: null
+};
+
+function makeBuzzCode() {
+  const values = crypto.getRandomValues(new Uint32Array(BUZZ_CODE_LENGTH));
+  return Array.from(values, value => BUZZ_CODE_CHARS[value % BUZZ_CODE_CHARS.length]).join("");
+}
+
+function buzzJoinUrl(code) {
+  // Phones can't open file:// pages, so local games point to the hosted buzzer page.
+  const url = new URL("buzz.html", /^https?:$/.test(location.protocol) ? location.href : PUBLIC_GAME_URL);
+  if (code) url.searchParams.set("kode", code);
+  return url.href;
+}
+
+function syncBuzzers() {
+  if (state.game?.buzzers) startBuzzers();
+  else if (buzzer.code || buzzer.peer) stopBuzzers();
+}
+
+function startBuzzers() {
+  if (typeof Peer === "undefined") {
+    buzzer.status = "unavailable";
+    return;
+  }
+  if (!state.game.buzzCode) {
+    state.game.buzzCode = makeBuzzCode();
+    saveState();
+  }
+  if (buzzer.code === state.game.buzzCode) return;
+  stopBuzzers();
+  buzzer.code = state.game.buzzCode;
+  connectBuzzPeer();
+}
+
+function connectBuzzPeer() {
+  clearTimeout(buzzer.retryTimerId);
+  buzzer.status = "connecting";
+  updateBuzzUi();
+  const peer = new Peer(BUZZ_PEER_PREFIX + buzzer.code, { debug: 0 });
+  buzzer.peer = peer;
+  const reconnectLater = () => {
+    clearTimeout(buzzer.retryTimerId);
+    buzzer.retryTimerId = setTimeout(() => {
+      if (buzzer.peer === peer && !peer.destroyed && peer.disconnected) peer.reconnect();
+    }, 3000);
+  };
+  peer.on("open", () => {
+    if (buzzer.peer !== peer) return;
+    buzzer.attempts = 0;
+    buzzer.status = "ready";
+    updateBuzzUi();
+  });
+  peer.on("connection", connection => {
+    if (buzzer.peer === peer) acceptBuzzConnection(connection);
+  });
+  peer.on("disconnected", () => {
+    if (buzzer.peer !== peer || peer.destroyed) return;
+    buzzer.status = "reconnecting";
+    updateBuzzUi();
+    reconnectLater();
+  });
+  peer.on("error", error => {
+    if (buzzer.peer !== peer || error.type === "peer-unavailable") return;
+    if (error.type === "browser-incompatible") {
+      stopBuzzers();
+      buzzer.status = "unavailable";
+      updateBuzzUi();
+    } else if (buzzer.status === "reconnecting") {
+      reconnectLater();
+    } else if (buzzer.status === "connecting") {
+      retryBuzzPeer(error.type === "unavailable-id");
+    }
+  });
+}
+
+function retryBuzzPeer(codeTaken) {
+  const peer = buzzer.peer;
+  buzzer.peer = null;
+  peer?.destroy();
+  buzzer.attempts += 1;
+  if (codeTaken && buzzer.attempts >= 4) {
+    state.game.buzzCode = makeBuzzCode();
+    saveState();
+    buzzer.code = state.game.buzzCode;
+    buzzer.attempts = 0;
+  }
+  updateBuzzUi();
+  buzzer.retryTimerId = setTimeout(() => {
+    if (state.game && buzzer.code && !buzzer.peer) connectBuzzPeer();
+  }, Math.min(15000, 1500 * Math.max(1, buzzer.attempts)));
+}
+
+function stopBuzzers() {
+  clearTimeout(buzzer.retryTimerId);
+  buzzer.retryTimerId = null;
+  buzzer.connections.forEach(connection => sendBuzz(connection, { type: "ended" }));
+  const peer = buzzer.peer;
+  buzzer.peer = null;
+  buzzer.code = null;
+  buzzer.status = "off";
+  buzzer.attempts = 0;
+  buzzer.connections.clear();
+  buzzer.phase = "idle";
+  buzzer.buzzedTeam = null;
+  buzzer.lockedOut.clear();
+  buzzer.onBuzz = null;
+  if (peer) setTimeout(() => peer.destroy(), 400);
+  updateBuzzUi();
+}
+
+function acceptBuzzConnection(connection) {
+  if (buzzer.connections.size >= BUZZ_MAX_CONNECTIONS) {
+    connection.on("open", () => connection.close());
+    return;
+  }
+  connection.teamIndex = null;
+  connection.on("open", () => {
+    if (!buzzer.peer || connection.provider !== buzzer.peer) {
+      connection.close();
+      return;
+    }
+    buzzer.connections.add(connection);
+    sendBuzz(connection, buzzWelcome());
+    sendBuzz(connection, buzzStateFor(connection));
+    updateBuzzUi();
+  });
+  connection.on("data", data => handleBuzzMessage(connection, data));
+  const drop = () => {
+    if (buzzer.connections.delete(connection)) updateBuzzUi();
+  };
+  connection.on("close", drop);
+  connection.on("error", drop);
+}
+
+function sendBuzz(connection, message) {
+  if (!connection.open) return;
+  try {
+    connection.send(message);
+  } catch (_) {}
+}
+
+function buzzWelcome() {
+  return {
+    type: "welcome",
+    quiz: localized(getTheme(), "name"),
+    visualTheme: getVisualTheme(),
+    teams: state.players.map((player, index) => ({ name: player.name, color: playerColor(player, index) }))
+  };
+}
+
+function buzzStateFor(connection) {
+  const team = connection.teamIndex;
+  return {
+    type: "state",
+    phase: buzzer.phase,
+    team,
+    score: team !== null ? state.players[team]?.score ?? null : null,
+    lockedOut: team !== null && buzzer.lockedOut.has(team),
+    buzzedTeam: buzzer.buzzedTeam
+  };
+}
+
+function broadcastBuzzState() {
+  buzzer.connections.forEach(connection => sendBuzz(connection, buzzStateFor(connection)));
+}
+
+function handleBuzzMessage(connection, data) {
+  if (!buzzer.connections.has(connection) || !data || typeof data !== "object" || !state.game) return;
+  if (data.type === "hello") {
+    sendBuzz(connection, buzzWelcome());
+    sendBuzz(connection, buzzStateFor(connection));
+  } else if (data.type === "join") {
+    const team = Number(data.team);
+    if (!Number.isInteger(team) || team < 0 || team >= state.players.length) return;
+    const changed = connection.teamIndex !== team;
+    connection.teamIndex = team;
+    sendBuzz(connection, buzzStateFor(connection));
+    if (changed) {
+      scheduleSound("select");
+      updateBuzzUi();
+    }
+  } else if (data.type === "leave") {
+    connection.teamIndex = null;
+    sendBuzz(connection, buzzStateFor(connection));
+    updateBuzzUi();
+  } else if (data.type === "buzz") {
+    const team = connection.teamIndex;
+    if (buzzer.phase !== "open" || team === null || buzzer.lockedOut.has(team)) return;
+    buzzer.phase = "buzzed";
+    buzzer.buzzedTeam = team;
+    broadcastBuzzState();
+    buzzer.onBuzz?.(team);
+    updateBuzzUi();
+  }
+}
+
+function joinedBuzzTeams() {
+  return new Set([...buzzer.connections].map(connection => connection.teamIndex).filter(team => team !== null));
+}
+
+function openBuzzers(onBuzz) {
+  buzzer.onBuzz = onBuzz;
+  buzzer.buzzedTeam = null;
+  buzzer.phase = state.players.every((_, index) => buzzer.lockedOut.has(index)) ? "idle" : "open";
+  broadcastBuzzState();
+  updateBuzzUi();
+}
+
+function closeBuzzers() {
+  buzzer.phase = "idle";
+  buzzer.buzzedTeam = null;
+  buzzer.onBuzz = null;
+  broadcastBuzzState();
+  updateBuzzUi();
+}
+
+function resetBuzzRound() {
+  buzzer.lockedOut.clear();
+  closeBuzzers();
+}
+
+function updateBuzzUi() {
+  const joined = joinedBuzzTeams();
+  const openButton = document.querySelector("#buzz-open");
+  if (openButton && state.game) {
+    openButton.querySelector(".buzz-open-count").textContent = `${joined.size}/${state.players.length}`;
+  }
+  const indicator = document.querySelector("#buzz-indicator");
+  if (indicator) indicator.hidden = buzzer.phase !== "open" || !joined.size;
+  const dialog = document.querySelector("#buzz-dialog");
+  if (!dialog?.open || !state.game) return;
+  const statusText = {
+    off: "Buzzerne er slået fra.",
+    unavailable: "Buzzere virker ikke i denne browser.",
+    connecting: "Forbinder …",
+    reconnecting: "Forbindelsen blev afbrudt – prøver igen …",
+    ready: "Klar! Telefonerne kan forbinde nu."
+  }[buzzer.status] || "";
+  const status = dialog.querySelector("#buzz-status");
+  status.textContent = statusText;
+  status.dataset.status = buzzer.status;
+  const counts = state.players.map((_, index) =>
+    [...buzzer.connections].filter(connection => connection.teamIndex === index).length);
+  dialog.querySelector("#buzz-teams").innerHTML = state.players.map((player, index) => `
+    <li class="team-colored${counts[index] ? " is-connected" : ""}" style="--team-color: ${playerColor(player, index)}">
+      <span class="buzz-team-dot" aria-hidden="true"></span>
+      <span class="buzz-team-name">${escapeHtml(player.name)}</span>
+      <span class="buzz-team-state">${counts[index]
+        ? `Forbundet${counts[index] > 1 ? ` (${counts[index]} telefoner)` : ""}`
+        : "Ikke forbundet"}</span>
+    </li>
+  `).join("");
+}
+
+function renderBuzzDialog() {
+  const dialog = document.querySelector("#buzz-dialog");
+  const code = state.game?.buzzCode || "";
+  const url = buzzJoinUrl(code);
+  const shortUrl = buzzJoinUrl("").replace(/^https?:\/\//, "");
+  dialog.querySelector("#buzz-code").textContent = code;
+  dialog.querySelector("#buzz-url").textContent = shortUrl;
+  const qrBox = dialog.querySelector("#buzz-qr");
+  if (typeof qrcode === "function" && code) {
+    const qr = qrcode(0, "M");
+    qr.addData(url);
+    qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+    qrBox.querySelector("svg")?.setAttribute("aria-hidden", "true");
+    qrBox.hidden = false;
+  } else {
+    qrBox.hidden = true;
+  }
+  updateBuzzUi();
+}
+
+function openBuzzDialog() {
+  const dialog = document.querySelector("#buzz-dialog");
+  if (!state.game || dialog.open || document.querySelector("dialog[open]")) return;
+  dialog.showModal();
+  renderBuzzDialog();
+  document.querySelector("#close-buzz").focus();
+}
+
+function setupBuzzDialog() {
+  const dialog = document.querySelector("#buzz-dialog");
+  document.querySelector("#close-buzz").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", event => {
+    const box = dialog.getBoundingClientRect();
+    const outside = event.clientX < box.left || event.clientX > box.right
+      || event.clientY < box.top || event.clientY > box.bottom;
+    if (event.target === dialog && outside) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    const openButton = document.querySelector("#buzz-open");
+    if (openButton) openButton.focus();
+  });
+}
+
 function renderSetup() {
   stopClueTimer();
   applyVisualTheme();
@@ -1195,6 +1517,13 @@ function renderSetup() {
       <div class="players-list" id="players-list"></div>
       <p class="validation-message" id="players-error" role="alert" hidden>${t("minimumPlayers")}</p>
       <p class="validation-message start-error" id="start-error" role="alert" hidden></p>
+      <label class="buzz-option">
+        <input type="checkbox" id="use-buzzers" ${state.useBuzzers ? "checked" : ""}>
+        <span class="buzz-option-text">
+          <strong>Brug telefoner som buzzere</strong>
+          <small>Holdene forbinder med en spilkode. Slå fra, hvis I bare råber svarene.</small>
+        </span>
+      </label>
       <div class="setup-actions">
         <button class="primary" id="start-game">${t("startGame")}</button>
       </div>
@@ -1309,6 +1638,10 @@ function renderSetup() {
   });
 
   document.querySelector("#edit-themes").addEventListener("click", renderEditor);
+  document.querySelector("#use-buzzers").addEventListener("change", event => {
+    state.useBuzzers = event.target.checked;
+    saveState();
+  });
   document.querySelector("#start-game").addEventListener("click", () => {
     const players = state.players
       .map(player => ({ ...player, name: player.name.trim(), score: 0 }))
@@ -1327,11 +1660,13 @@ function renderSetup() {
     state.game = {
       activePlayer: 0,
       usedClues: [],
-      skaalClues: pickSkaalClues()
+      skaalClues: pickSkaalClues(),
+      buzzers: !!state.useBuzzers
     };
     scheduleSound("start");
     saveState();
     renderBoard({ intro: true });
+    if (state.game.buzzers) celebrationTimerId = setTimeout(openBuzzDialog, motionAllowed() ? 2600 : 300);
   });
 }
 
@@ -1480,11 +1815,20 @@ function renderBoard({ intro = false } = {}) {
       </div>
       <div class="board-actions">
         ${state.game.lastScore ? `<button class="secondary" id="undo-score">Fortryd seneste spørgsmål</button>` : ""}
+        ${state.game.buzzers && buzzer.status !== "unavailable" ? `<button class="secondary buzz-open" id="buzz-open" aria-haspopup="dialog">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+          Buzzere <span class="buzz-open-count">0/${state.players.length}</span>
+        </button>` : ""}
         <button class="secondary" id="finish-game">${t("finishGame")}</button>
       </div>
     </section>
   `);
   updateBoardOverflow();
+  updateBuzzUi();
+  document.querySelector("#buzz-open")?.addEventListener("click", () => {
+    if (document.querySelector(".tile-zoom, .skaal-overlay")) return;
+    openBuzzDialog();
+  });
 
   document.querySelectorAll(".clue-button:not(.used)").forEach(button => {
     button.addEventListener("click", () => {
@@ -1509,7 +1853,11 @@ function renderBoard({ intro = false } = {}) {
   if (undoButton) undoButton.addEventListener("click", () => {
     if (document.querySelector(".tile-zoom, .skaal-overlay")) return;
     const last = state.game.lastScore;
-    if (Number.isInteger(last.playerIndex)) state.players[last.playerIndex].score = last.previousScore;
+    if (Array.isArray(last.previousScores)) {
+      last.previousScores.forEach((score, index) => {
+        if (state.players[index]) state.players[index].score = score;
+      });
+    } else if (Number.isInteger(last.playerIndex)) state.players[last.playerIndex].score = last.previousScore;
     state.game.usedClues = state.game.usedClues.filter(key => key !== last.clueKey);
     if (last.restoreTurn) state.game.activePlayer = last.previousActivePlayer;
     delete state.game.lastScore;
@@ -1540,6 +1888,7 @@ function renderClue(categoryIndex, clueIndex) {
         <div class="clue-timer" role="timer" aria-label="${t("timeRemaining")}">
           <span>${t("timeRemaining")}</span> <strong id="clue-timer-value">${clueSeconds(theme)}</strong> sek.
         </div>
+        <p class="buzz-indicator" id="buzz-indicator" hidden>Buzzerne er åbne</p>
       </div>
       <div class="clue-stage">
         <p class="clue-meta"><span>${escapeHtml(localized(category, "name"))}</span><strong>${clue.value} ${t("points")}</strong></p>
@@ -1548,6 +1897,14 @@ function renderClue(categoryIndex, clueIndex) {
       </div>
       <div>
         <p class="clue-timeout" id="clue-timeout" role="status" hidden>${t("timeExpired")}</p>
+        <div class="buzz-callout team-colored" id="buzz-callout" hidden>
+          <p class="buzz-callout-title" role="status"><strong id="buzz-callout-team"></strong> buzzede først!</p>
+          <div class="buzz-callout-actions">
+            <button class="score-button correct" id="buzz-correct">${t("correct")}</button>
+            <button class="score-button incorrect" id="buzz-wrong">${t("wrong")}</button>
+          </div>
+          <p class="shortcut-hint">Tast <kbd>R</kbd> for rigtigt · <kbd>F</kbd> for forkert</p>
+        </div>
         <div class="clue-actions">
           <button class="primary" id="reveal-answer">${t("revealAnswer")}</button>
           <button class="secondary" id="timeout-back" hidden>${t("backBoard")}</button>
@@ -1580,6 +1937,10 @@ function renderClue(categoryIndex, clueIndex) {
   const timerValue = document.querySelector("#clue-timer-value");
   const answer = document.querySelector("#answer");
   const duration = clueSeconds(theme) * 1000;
+  const scoresBefore = state.players.map(player => player.score);
+  const orderBefore = rankedPlayers().map(player => player.index);
+  const penalties = [];
+  const timerHolds = new Set();
   let deadline = Infinity;
   let expired = false;
   let lastTimerSecond = null;
@@ -1587,14 +1948,17 @@ function renderClue(categoryIndex, clueIndex) {
   let pausedRemaining = duration;
 
   clueTimerControl = {
-    pause() {
+    pause(reason = "info") {
+      timerHolds.add(reason);
       if (timerPhase === "running") pausedRemaining = Math.max(0, deadline - Date.now());
       if (timerPhase !== "waiting" && timerPhase !== "running") return;
       stopClueTimer();
       deadline = Infinity;
       timerPhase = `paused-${timerPhase}`;
     },
-    resume() {
+    resume(reason = "info") {
+      timerHolds.delete(reason);
+      if (timerHolds.size) return;
       if (timerPhase === "paused-waiting") startClueTimer();
       if (timerPhase !== "paused-running") return;
       timerPhase = "running";
@@ -1603,13 +1967,67 @@ function renderClue(categoryIndex, clueIndex) {
     }
   };
 
+  function settleClue(scoring = null) {
+    penalties.forEach(team => { state.players[team].score -= clue.value; });
+    completeClue(categoryIndex, clueIndex, scoring, scoresBefore);
+  }
+
+  function leaveClue(scoring = {}) {
+    continueAfterClue({ ...scoring, value: clue.value, penalties, previousOrder: orderBefore });
+  }
+
+  function awardTeam(playerIndex, isCorrect) {
+    const previousScore = state.players[playerIndex].score;
+    scheduleSound(isCorrect ? "correct" : "wrong");
+    state.players[playerIndex].score += isCorrect ? clue.value : -clue.value;
+    settleClue({ playerIndex, previousScore, isCorrect });
+    leaveClue({ playerIndex, isCorrect });
+  }
+
+  function openClueBuzzers() {
+    if (!state.game.buzzers) return;
+    openBuzzers(team => {
+      clueTimerControl.pause("buzz");
+      document.querySelector(".clue-text").classList.add("clue-text--shown");
+      scheduleSound("buzz");
+      const player = state.players[team];
+      const callout = document.querySelector("#buzz-callout");
+      callout.style.setProperty("--team-color", playerColor(player, team));
+      callout.querySelector("#buzz-callout-team").textContent = player.name;
+      callout.hidden = false;
+      document.querySelector("#reveal-answer").hidden = true;
+      document.querySelector("#reveal-shortcut-hint").hidden = true;
+      document.querySelector("#buzz-correct").focus();
+    });
+  }
+
+  document.querySelector("#buzz-correct").addEventListener("click", () => {
+    if (buzzer.buzzedTeam === null) return;
+    awardTeam(buzzer.buzzedTeam, true);
+  });
+
+  document.querySelector("#buzz-wrong").addEventListener("click", () => {
+    const team = buzzer.buzzedTeam;
+    if (team === null) return;
+    scheduleSound("wrong");
+    penalties.push(team);
+    buzzer.lockedOut.add(team);
+    document.querySelector("#buzz-callout").hidden = true;
+    document.querySelector("#reveal-answer").hidden = false;
+    document.querySelector("#reveal-shortcut-hint").hidden = false;
+    document.querySelector("#reveal-answer").focus();
+    openClueBuzzers();
+    clueTimerControl.resume("buzz");
+  });
+
   function expireClue() {
     if (expired) return;
     expired = true;
     timerPhase = "done";
     stopClueTimer();
+    closeBuzzers();
     scheduleSound("timeout");
-    completeClue(categoryIndex, clueIndex);
+    settleClue();
     document.querySelector("#clue-timer-value").textContent = "0";
     timer.style.setProperty("--time-left", "0");
     timer.classList.add("ending");
@@ -1656,6 +2074,7 @@ function renderClue(categoryIndex, clueIndex) {
     }
     stopClueTimer();
     timerPhase = "done";
+    closeBuzzers();
     scheduleSound("reveal");
     timer.hidden = true;
     answer.hidden = false;
@@ -1667,29 +2086,22 @@ function renderClue(categoryIndex, clueIndex) {
 
   document.querySelectorAll(".score-button[data-player]").forEach(button => {
     button.addEventListener("click", () => {
-      const playerIndex = Number(button.dataset.player);
-      const value = clue.value;
-      const isCorrect = button.dataset.correct === "true";
-      const previousScore = state.players[playerIndex].score;
-      const previousOrder = rankedPlayers().map(player => player.index);
-      scheduleSound(isCorrect ? "correct" : "wrong");
-      state.players[playerIndex].score += isCorrect ? value : -value;
-      completeClue(categoryIndex, clueIndex, { playerIndex, previousScore, isCorrect });
-      continueAfterClue({ playerIndex, isCorrect, value, previousOrder });
+      awardTeam(Number(button.dataset.player), button.dataset.correct === "true");
     });
   });
 
   document.querySelector("#pass-clue").addEventListener("click", () => {
     scheduleSound("pass");
-    completeClue(categoryIndex, clueIndex);
-    continueAfterClue();
+    settleClue();
+    leaveClue();
   });
-  document.querySelector("#timeout-back").addEventListener("click", () => continueAfterClue());
+  document.querySelector("#timeout-back").addEventListener("click", () => leaveClue());
   function startClueTimer() {
     timerPhase = "running";
     deadline = Date.now() + duration;
     updateClueTimer();
   }
+  openClueBuzzers();
   if (revealMs) clueTimerId = setTimeout(startClueTimer, revealMs);
   else startClueTimer();
   if (document.querySelector("#info-dialog").open) clueTimerControl.pause();
@@ -1698,6 +2110,15 @@ function renderClue(categoryIndex, clueIndex) {
     const reveal = document.querySelector("#reveal-answer");
     const continueButton = document.querySelector("#timeout-back");
     const scoreControls = document.querySelector("#score-controls");
+    const callout = document.querySelector("#buzz-callout");
+    if (!callout.hidden) {
+      const digit = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
+      const forTeam = digit && Number(digit[1]) - 1 === buzzer.buzzedTeam;
+      const target = event.code === "KeyR" || (forTeam && !event.shiftKey) ? "#buzz-correct"
+        : event.code === "KeyF" || (forTeam && event.shiftKey) ? "#buzz-wrong" : null;
+      if (target) document.querySelector(target).click();
+      return !!target;
+    }
     if (event.code === "Space") {
       const target = !reveal.hidden ? reveal : !continueButton.hidden ? continueButton : null;
       target?.click();
@@ -1715,7 +2136,7 @@ function renderClue(categoryIndex, clueIndex) {
   };
 }
 
-function completeClue(categoryIndex, clueIndex, scoring = null) {
+function completeClue(categoryIndex, clueIndex, scoring = null, previousScores = null) {
   stopClueTimer();
   const key = clueKey(categoryIndex, clueIndex);
   if (!state.game.usedClues.includes(key)) state.game.usedClues.push(key);
@@ -1723,6 +2144,7 @@ function completeClue(categoryIndex, clueIndex, scoring = null) {
     clueKey: key,
     playerIndex: scoring ? scoring.playerIndex : null,
     previousScore: scoring ? scoring.previousScore : null,
+    previousScores,
     previousActivePlayer: state.game.activePlayer,
     restoreTurn: true
   };
@@ -1739,10 +2161,13 @@ function continueAfterClue(scoring) {
     return;
   }
   renderBoard();
-  if (scoring) {
-    reshuffleScoreboard(scoring.previousOrder);
-    showScoreEffect(scoring.playerIndex, scoring.isCorrect, scoring.value);
-  }
+  if (!scoring) return;
+  const scored = Number.isInteger(scoring.playerIndex);
+  const penalties = (scoring.penalties || []).filter(team => team !== scoring.playerIndex);
+  if (!scored && !penalties.length) return;
+  reshuffleScoreboard(scoring.previousOrder);
+  penalties.forEach(team => showScoreEffect(team, false, scoring.value));
+  if (scored) showScoreEffect(scoring.playerIndex, scoring.isCorrect, scoring.value);
 }
 
 function startFinal() {
@@ -2479,6 +2904,7 @@ decorateBackground();
 setupSoundControls();
 setupFullscreenToggle();
 setupInfoDialog();
+setupBuzzDialog();
 setupKeyboardShortcuts();
 updatePageTitle();
 function updateResponsiveLayout() {

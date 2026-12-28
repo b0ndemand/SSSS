@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SexyLardi's Super Sjove Spørgeleg</title>
-  <link rel="stylesheet" href="styles.css?v=119">
+  <link rel="stylesheet" href="styles.css?v=121">
 </head>
 <body>
   <div class="sparkle-background" aria-hidden="true">
@@ -54,9 +54,9 @@
     </dl>
     <h3>Godt at vide</h3>
     <ul class="info-list">
-      <li>Dine quizzer og spil gemmes kun i denne browser på denne computer. Intet sendes nogen steder hen.</li>
+      <li>Dine quizzer og spil gemmes kun i denne browser på denne computer. Bruger I buzzere, sendes kun quizzens navn, holdnavne, point og buzzer-tryk mellem skærmen og telefonerne.</li>
       <li>Hvis browserens data ryddes, forsvinder dine quizzer. Brug "Eksporter quiz" under "Rediger quiz" til at tage en sikkerhedskopi.</li>
-      <li>Spillet virker uden internet.</li>
+      <li>Spillet virker uden internet. Buzzere på telefonerne kræver internet på både skærmen og telefonerne.</li>
       <li>Under et spørgsmål: <kbd>Mellemrum</kbd> viser svaret, holdets nummer giver rigtigt, <kbd>Shift</kbd> + nummer giver forkert, og <kbd>0</kbd> giver ingen point.</li>
       <li>Lydstyrken justeres med højttalerknappen nederst til højre.</li>
     </ul>
@@ -64,8 +64,26 @@
       <button class="primary" id="close-info" type="button">Luk</button>
     </div>
   </dialog>
+  <dialog class="confirmation-dialog buzz-dialog" id="buzz-dialog" aria-labelledby="buzz-title">
+    <p class="eyebrow">Buzzere</p>
+    <h2 id="buzz-title">Forbind telefonerne</h2>
+    <div class="buzz-join">
+      <div class="buzz-qr" id="buzz-qr"></div>
+      <div class="buzz-join-text">
+        <p>Scan QR-koden, eller gå til <strong id="buzz-url"></strong> og indtast koden:</p>
+        <p class="buzz-code" id="buzz-code"></p>
+        <p class="buzz-status" id="buzz-status" role="status"></p>
+      </div>
+    </div>
+    <ul class="buzz-teams" id="buzz-teams"></ul>
+    <div class="dialog-actions">
+      <button class="primary" id="close-buzz" type="button">Luk</button>
+    </div>
+  </dialog>
+  <script src="vendor/peerjs.min.js?v=1.5.4"></script>
+  <script src="vendor/qrcode.min.js?v=1.4.4"></script>
   <script src="themes.js?v=27"></script>
   <script src="initial-state.js?v=6"></script>
-  <script src="app.js?v=129"></script>
+  <script src="app.js?v=131"></script>
 </body>
 </html>
