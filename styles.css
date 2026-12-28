@@ -799,7 +799,7 @@ body[data-visual-theme="classic"] .clue-button {
   border-radius: 3px;
 }
 
-.clue-screen {
+.clue-screen, .final-card {
   max-width: 1040px;
   min-height: calc(100dvh - var(--page-top) - var(--page-bottom));
   margin: 0 auto;
@@ -971,12 +971,7 @@ body[data-visual-theme="classic"] .clue-stage {
   .shortcut-hint, .key-hint { display: none; }
 }
 
-.score-controls {
-  display: grid;
-  gap: 10px;
-}
-
-.score-pass, .score-players {
+.score-players {
   display: flex;
   justify-content: center;
 }
@@ -1010,7 +1005,7 @@ body[data-visual-theme="classic"] .clue-stage {
   gap: 8px;
 }
 
-.score-button, #reveal-answer {
+.score-button, #reveal-answer, #cancel-team-answer {
   min-height: clamp(52px, 4.5vw, 78px);
   max-width: 100%;
   padding: clamp(14px, 1.2vw, 22px) clamp(20px, 1.5vw, 30px);
@@ -1026,7 +1021,6 @@ body[data-visual-theme="classic"] .clue-stage {
 
 .score-button.correct { background: var(--green); color: var(--white); }
 .score-button.incorrect { background: var(--red); color: var(--white); }
-.score-button.pass { background: #e5e7ef; color: var(--ink); }
 
 .editor-card {
   max-width: 1050px;
@@ -1134,28 +1128,16 @@ body[data-visual-theme="classic"] .clue-stage {
 .final-editor label { color: #e1e9f8; }
 .final-editor textarea { min-height: 72px; overflow-y: hidden; resize: vertical; }
 .final-editor label:not(:first-of-type) { margin-top: 12px; }
+.final-instructions, .manual-teams p {
+  color: var(--gold);
+  font: 750 clamp(1.1rem, 1.5vw, 1.5rem)/1.25 var(--ui-font);
+}
 .final-instructions {
   max-width: 65ch;
   margin: 14px auto 0;
-  color: #e1e9f8;
-  font-size: clamp(1rem, 1.4vw, 1.25rem);
 }
-.final-question {
-  font-size: clamp(1.55rem, 2.45vw, 2.3rem);
-}
-.final-card {
-  max-width: 1040px;
-  margin-top: 12px;
-  padding-block: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--white);
-}
-.final-card h1 { margin-bottom: 16px; color: var(--white); font-size: clamp(1.85rem, 3.4vw, 3rem); }
-.final-card .clue-stage { padding-block: clamp(14px, 1.5vw, 22px); }
-.final-card .answer-text { margin-top: 16px; padding-top: 12px; }
-.final-step { color: var(--gold); }
+.final-top { justify-content: center; }
+.final-step { margin: 0; color: var(--gold); }
 .final-players { margin: 16px 0; text-align: left; }
 .final-player { color: var(--ink); }
 .final-player .score-player-name { margin-bottom: 4px; }
@@ -1559,7 +1541,7 @@ body[data-visual-theme="classic"] .clue-stage {
   .editor-sidebar { position: static; }
   .editor-settings { grid-template-columns: 1fr; }
   .setup-actions > button { flex: 1 1 220px; }
-  .clue-screen { gap: 16px; }
+  .clue-screen, .final-card { gap: 16px; }
   .clue-screen:has(.clue-timer[hidden]) { grid-template-rows: 1fr auto; }
   .clue-top:has(.clue-timer[hidden]) { display: none; }
   .board-actions button { flex: 1 1 200px; }
@@ -1969,11 +1951,13 @@ body[data-visual-theme="classic"] .clue-stage {
 }
 
 .buzz-callout {
+  position: relative;
   max-width: 640px;
   margin: 0 auto 14px;
   padding: 16px 18px 14px;
   border: 3px solid var(--team-color);
   border-radius: var(--card-radius);
+  overflow: hidden;
   background: var(--cream);
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--team-color) 30%, transparent), 0 14px 32px rgba(0, 0, 0, .3);
   text-align: center;
@@ -1987,6 +1971,8 @@ body[data-visual-theme="classic"] .clue-stage {
 }
 
 .buzz-callout-title strong { color: var(--team-color); }
+.buzz-callout.score-chip--negative { border-color: #c52e3c; }
+.buzz-callout .score-change { position: static; display: inline-block; font-size: clamp(1.3rem, 2vw, 2rem); }
 
 .buzz-callout-actions {
   display: grid;
@@ -1998,10 +1984,13 @@ body[data-visual-theme="classic"] .clue-stage {
 .buzz-callout .shortcut-hint kbd { color: var(--navy); border-color: #c4933b; }
 
 .manual-teams { margin: 0 auto 14px; text-align: center; }
-.manual-teams p { margin: 0 0 8px; }
-.manual-team-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.manual-team { border-left: 6px solid var(--team-color); }
-#cancel-team-answer { margin-top: 10px; }
+.manual-teams p {
+  margin: 0 0 12px;
+}
+.manual-team-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.manual-team { text-transform: none; letter-spacing: normal; }
+.manual-team:disabled { opacity: .55; }
+#pass-clue { margin-top: 10px; }
 
 .buzz-open {
   display: inline-flex;

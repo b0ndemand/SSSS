@@ -4,6 +4,7 @@ const MAX_PLAYERS = 8;
 const MAX_CATEGORIES = 6;
 const SKAAL_TILE_COUNT = 3;
 const SKAAL_CLINK_AT = .55;
+const SCORE_FEEDBACK_MS = 3200;
 const PLAYER_COLORS = ["#3478db", "#d94b73", "#258568", "#8957c7", "#e58a24", "#218a9b", "#d3ac24", "#76513b"];
 const PLAYER_COLOR_NAMES = ["Blå", "Rød", "Grøn", "Lilla", "Orange", "Turkis", "Gul", "Brun"];
 
@@ -966,6 +967,7 @@ function applyVisualTheme() {
 }
 
 let celebrationTimerId = null;
+let scoreFeedbackTimerId = null;
 let clueTimerControl = null;
 let screenKeyHandler = null;
 let hostAnswer = null;
@@ -980,6 +982,8 @@ function showScreen(markup) {
   const app = document.querySelector("#app");
   const restoreFocus = app.contains(document.activeElement) || app.inert;
   clearTimeout(celebrationTimerId);
+  clearTimeout(scoreFeedbackTimerId);
+  scoreFeedbackTimerId = null;
   clueTimerControl = null;
   screenKeyHandler = null;
   syncBuzzers();
@@ -1053,14 +1057,12 @@ function showFireworks() {
 }
 
 function showScoreEffect(playerIndex, isCorrect, value) {
-  const chip = document.querySelector(`.score-chip[data-player-index="${playerIndex}"]`);
-  chip.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const callout = document.querySelector("#buzz-callout");
   const player = state.players[playerIndex];
   document.querySelector("#game-status").textContent =
     `${player.name}: ${isCorrect ? "+" : "−"}${value} point. I alt ${player.score} point.`;
   if (motionAllowed()) {
-    countScore(chip.querySelector(".score-value"), player.score + (isCorrect ? -value : value), player.score);
-    chip.querySelector(".score-chip-info").classList.add(isCorrect ? "score-bump" : "score-droop");
+    callout.querySelector(".buzz-callout-title").classList.add(isCorrect ? "score-bump" : "score-droop");
   }
   const visual = VISUAL_THEMES[getVisualTheme()];
   const animate = visual.confetti > 0 && motionAllowed();
@@ -1068,7 +1070,7 @@ function showScoreEffect(playerIndex, isCorrect, value) {
   change.className = `score-change ${isCorrect ? "positive" : "negative"}${animate ? " animated" : ""}`;
   change.setAttribute("aria-hidden", "true");
   change.textContent = `${isCorrect ? "+" : "−"}${value}`;
-  chip.appendChild(change);
+  callout.appendChild(change);
 
   if (animate && isCorrect) {
     const layer = document.createElement("span");
@@ -1083,45 +1085,16 @@ function showScoreEffect(playerIndex, isCorrect, value) {
       piece.style.setProperty("--color", visual.colors[i % visual.colors.length]);
       layer.appendChild(piece);
     }
-    chip.appendChild(layer);
+    callout.appendChild(layer);
   } else if (!isCorrect) {
-    chip.classList.add("score-chip--negative");
+    callout.classList.add("score-chip--negative");
   }
 
   setTimeout(() => {
     change.remove();
-    chip.querySelector(".score-confetti-layer")?.remove();
-    chip.classList.remove("score-chip--negative");
+    callout.querySelector(".score-confetti-layer")?.remove();
+    callout.classList.remove("score-chip--negative");
   }, 2100);
-}
-
-function countScore(element, from, to) {
-  const duration = 750;
-  const startedAt = performance.now();
-  element.textContent = from;
-  function step(now) {
-    if (!element.isConnected) return;
-    const progress = Math.min(1, (now - startedAt) / duration);
-    element.textContent = Math.round(from + (to - from) * (1 - (1 - progress) ** 3));
-    if (progress < 1) requestAnimationFrame(step);
-  }
-  requestAnimationFrame(step);
-}
-
-function reshuffleScoreboard(previousOrder) {
-  if (!motionAllowed()) return;
-  const chips = Array.from(document.querySelectorAll(".score-chip"));
-  const slots = chips.map(chip => chip.getBoundingClientRect());
-  chips.forEach((chip, place) => {
-    const previousPlace = previousOrder.indexOf(Number(chip.dataset.playerIndex));
-    if (previousPlace === -1 || previousPlace === place) return;
-    const from = slots[previousPlace];
-    const to = slots[place];
-    chip.animate([
-      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` },
-      { transform: "none" }
-    ], { duration: 650, delay: 350, easing: "cubic-bezier(.3, .7, .2, 1)", fill: "backwards" });
-  });
 }
 
 function zoomFromTile(tile, done) {
@@ -1443,14 +1416,9 @@ function hostActions() {
       localized(theme.categories[category], "name"));
   });
   document.querySelectorAll(".manual-team").forEach(button => add(`team:${button.dataset.team}`, button, null, "Vælg hold"));
-  ["buzz-correct", "buzz-wrong", "cancel-team-answer", "reveal-answer", "timeout-back", "correct-continue",
+  ["buzz-correct", "buzz-wrong", "cancel-team-answer", "reveal-answer", "timeout-back",
     "pass-clue", "undo-score", "finish-game", "back-board", "undo-final", "start-final", "end-game",
     "reveal-final", "calculate-final", "cancel-final"].forEach(id => add(id, document.getElementById(id)));
-  document.querySelectorAll("#score-controls .score-button[data-player]").forEach(button => {
-    const team = Number(button.dataset.player);
-    add(`score:${team}:${button.dataset.correct}`, button,
-      `${state.players[team].name} – ${button.textContent.trim()}`, "Giv point");
-  });
   document.querySelectorAll(".final-result").forEach(button => {
     const team = Number(button.dataset.player);
     add(`final:${team}:${button.dataset.result}`, button,
@@ -1473,7 +1441,7 @@ function hostView() {
       : clueMeta ? [...clueMeta.children].map(element => element.textContent.trim()).join(" · ")
         : app.querySelector("h1")?.textContent.trim() || "Spillet",
     question: app.querySelector(".clue-text")?.textContent.trim() || "",
-    selected: document.querySelector("#buzz-callout:not([hidden]) #buzz-callout-team")?.textContent || "",
+    selected: document.querySelector("#buzz-callout:not([hidden]):not(.buzz-callout--scored) #buzz-callout-team")?.textContent || "",
     actions,
     wagers
   };
@@ -2082,48 +2050,38 @@ function renderClue(categoryIndex, clueIndex) {
       <div>
         <p class="clue-timeout" id="clue-timeout" role="status" hidden>${t("timeExpired")}</p>
         <div class="buzz-callout team-colored" id="buzz-callout" hidden>
-          <p class="buzz-callout-title" role="status"><strong id="buzz-callout-team"></strong> skal svare!</p>
+          <p class="buzz-callout-title" role="status" tabindex="-1"><strong id="buzz-callout-team"></strong> skal svare!</p>
           <div class="buzz-callout-actions">
+            <button class="primary" id="reveal-answer" type="button">${t("revealAnswer")}</button>
+            <button class="secondary" id="cancel-team-answer" type="button">Tilbage</button>
+          </div>
+          <div class="buzz-callout-actions" id="buzz-callout-actions" hidden>
             <button class="score-button correct" id="buzz-correct">${t("correct")}</button>
             <button class="score-button incorrect" id="buzz-wrong">${t("wrong")}</button>
           </div>
-          <button class="secondary" id="cancel-team-answer" type="button">Fortryd holdvalg</button>
-          <p class="shortcut-hint">Tast <kbd>R</kbd> for rigtigt · <kbd>F</kbd> for forkert</p>
+          <p class="shortcut-hint" id="reveal-shortcut-hint">Tast <kbd>Mellemrum</kbd> for at vise svaret</p>
+          <p class="shortcut-hint" id="score-shortcut-hint" hidden>Tast <kbd>R</kbd> for rigtigt · <kbd>F</kbd> for forkert</p>
         </div>
         <div class="manual-teams" id="manual-teams">
-          <p>Vælg holdet, der vil svare:</p>
+          <p>Vælg holdet, der skal svare</p>
           <div class="manual-team-buttons">
-            ${state.players.map((player, index) => `
-              <button class="secondary team-colored manual-team" data-team="${index}" type="button"
-                style="--team-color: ${playerColor(player, index)}">${escapeHtml(player.name)}</button>
+            ${rankedPlayers().map((player, place) => `
+              <button class="score-chip team-colored manual-team"
+                data-team="${player.index}" data-shortcut="${place + 1}" type="button"
+                aria-keyshortcuts="${place + 1}" style="--team-color: ${playerColor(player, player.index)}">
+                <span class="score-chip-number" aria-hidden="true">${place + 1}</span>
+                <span class="score-chip-info">
+                  <span class="score-chip-name">${escapeHtml(player.name)}</span>
+                </span>
+              </button>
             `).join("")}
           </div>
+          <button class="secondary" id="pass-clue" type="button">${t("noPoints")}</button>
         </div>
         <div class="clue-actions">
-          <button class="primary" id="reveal-answer">${t("revealAnswer")}</button>
           <button class="secondary" id="timeout-back" hidden>${t("backBoard")}</button>
-          <button class="primary" id="correct-continue" hidden>Fortsæt</button>
         </div>
-        <p class="shortcut-hint" id="reveal-shortcut-hint">Tast <kbd>Mellemrum</kbd> for at vise svaret</p>
-        <div class="score-controls" id="score-controls" hidden>
-          <div class="score-players">
-            ${rankedPlayers().map(player => `
-              <div class="score-player team-colored" style="--team-color: ${playerColor(player, player.index)}">
-                <div class="score-player-name"><kbd class="key-hint" aria-hidden="true">${player.index + 1}</kbd>${escapeHtml(player.name)}</div>
-                <div class="score-player-actions">
-                  <button class="score-button correct" data-player="${player.index}" data-correct="true"
-                    aria-label="${escapeHtml(player.name)} – ${t("correct")}">${t("correct")}</button>
-                  <button class="score-button incorrect" data-player="${player.index}" data-correct="false"
-                    aria-label="${escapeHtml(player.name)} – ${t("wrong")}">${t("wrong")}</button>
-                </div>
-              </div>
-            `).join("")}
-          </div>
-          <div class="score-pass">
-            <button class="score-button pass" id="pass-clue">${t("noPoints")}</button>
-          </div>
-          <p class="shortcut-hint">Tast holdets nummer for rigtigt · <kbd>Shift</kbd> + nummer for forkert · <kbd>0</kbd> for ingen point</p>
-        </div>
+        <p class="shortcut-hint" id="timeout-shortcut-hint" hidden>Tast <kbd>Mellemrum</kbd> for at fortsætte</p>
       </div>
     </section>
   `);
@@ -2134,7 +2092,6 @@ function renderClue(categoryIndex, clueIndex) {
   const duration = clueSeconds(theme) * 1000;
   const scoresBefore = state.players.map(player => player.score);
   const orderBefore = rankedPlayers().map(player => player.index);
-  const penalties = [];
   const timerHolds = new Set();
   let deadline = Infinity;
   let expired = false;
@@ -2142,6 +2099,7 @@ function renderClue(categoryIndex, clueIndex) {
   let timerPhase = "waiting";
   let pausedRemaining = duration;
   let answeringTeam = null;
+  let scored = false;
   setHostAnswer(localized(clue, "answer"));
 
   clueTimerControl = {
@@ -2165,20 +2123,28 @@ function renderClue(categoryIndex, clueIndex) {
   };
 
   function settleClue(scoring = null) {
-    penalties.forEach(team => { state.players[team].score -= clue.value; });
     completeClue(categoryIndex, clueIndex, scoring, scoresBefore);
   }
 
-  function leaveClue(scoring = {}) {
-    continueAfterClue({ ...scoring, value: clue.value, penalties, previousOrder: orderBefore });
-  }
-
   function awardTeam(playerIndex, isCorrect) {
+    if (scored || answer.hidden || answeringTeam !== playerIndex || buzzer.lockedOut.has(playerIndex)) return;
+    scored = true;
     const previousScore = state.players[playerIndex].score;
     scheduleSound(isCorrect ? "correct" : "wrong");
     state.players[playerIndex].score += isCorrect ? clue.value : -clue.value;
     settleClue({ playerIndex, previousScore, isCorrect });
-    leaveClue({ playerIndex, isCorrect });
+    broadcastBuzzState();
+    const callout = document.querySelector("#buzz-callout");
+    const title = callout.querySelector(".buzz-callout-title");
+    title.replaceChildren(callout.querySelector("#buzz-callout-team"), ` svarede ${isCorrect ? "rigtigt" : "forkert"}!`);
+    callout.classList.add("buzz-callout--scored");
+    document.querySelector("#buzz-callout-actions").hidden = true;
+    document.querySelector("#score-shortcut-hint").hidden = true;
+    screenKeyHandler = null;
+    title.focus();
+    showScoreEffect(playerIndex, isCorrect, clue.value);
+    const feedbackMs = soundsEnabled() ? SCORE_FEEDBACK_MS : motion ? 1900 : 900;
+    scoreFeedbackTimerId = setTimeout(continueAfterClue, feedbackMs);
   }
 
   function selectAnsweringTeam(team) {
@@ -2192,7 +2158,7 @@ function renderClue(categoryIndex, clueIndex) {
     callout.querySelector("#buzz-callout-team").textContent = player.name;
     callout.hidden = false;
     document.querySelector("#manual-teams").hidden = true;
-    document.querySelector("#buzz-correct").focus();
+    document.querySelector("#reveal-answer").focus();
   }
 
   function openClueBuzzers() {
@@ -2229,58 +2195,30 @@ function renderClue(categoryIndex, clueIndex) {
   });
 
   document.querySelector("#buzz-correct").addEventListener("click", () => {
-    if (answeringTeam === null) return;
-    stopClueTimer();
-    timerPhase = "done";
-    closeBuzzers();
-    if (answer.hidden) scheduleSound("reveal");
-    timer.hidden = true;
-    answer.hidden = false;
-    document.querySelector("#buzz-callout").hidden = true;
-    document.querySelector("#reveal-answer").hidden = true;
-    document.querySelector("#reveal-shortcut-hint").hidden = true;
-    document.querySelector("#correct-continue").hidden = false;
-    document.querySelector("#correct-continue").focus();
+    if (answeringTeam === null || answer.hidden || document.querySelector("#buzz-callout").hidden) return;
+    awardTeam(answeringTeam, true);
   });
 
   document.querySelector("#buzz-wrong").addEventListener("click", () => {
-    const team = answeringTeam;
-    if (team === null) return;
-    if (!answer.hidden) {
-      awardTeam(team, false);
-      return;
-    }
-    scheduleSound("wrong");
-    penalties.push(team);
-    buzzer.lockedOut.add(team);
-    answeringTeam = null;
-    document.querySelector("#buzz-callout").hidden = true;
-    document.querySelector("#manual-teams").hidden = false;
-    document.querySelector("#reveal-answer").focus();
-    openClueBuzzers();
-    clueTimerControl.resume("buzz");
+    if (answeringTeam === null || answer.hidden || document.querySelector("#buzz-callout").hidden) return;
+    awardTeam(answeringTeam, false);
   });
-  document.querySelector("#correct-continue").addEventListener("click", () => {
-    if (answeringTeam !== null) awardTeam(answeringTeam, true);
-  });
-
   function expireClue() {
     if (expired) return;
     expired = true;
     timerPhase = "done";
     stopClueTimer();
     closeBuzzers();
-    document.querySelector("#manual-teams").hidden = true;
+    const manualTeams = document.querySelector("#manual-teams");
+    const moveFocus = manualTeams.contains(document.activeElement);
+    manualTeams.hidden = true;
     scheduleSound("timeout");
     settleClue();
     document.querySelector("#clue-timer-value").textContent = "0";
     timer.style.setProperty("--time-left", "0");
     timer.classList.add("ending");
     answer.hidden = false;
-    const reveal = document.querySelector("#reveal-answer");
-    const moveFocus = document.activeElement === reveal;
-    reveal.hidden = true;
-    document.querySelector("#reveal-shortcut-hint").innerHTML = "Tast <kbd>Mellemrum</kbd> for at fortsætte";
+    document.querySelector("#timeout-shortcut-hint").hidden = false;
     document.querySelector("#clue-timeout").hidden = false;
     const continueButton = document.querySelector("#timeout-back");
     if (allCluesPlayed()) {
@@ -2313,36 +2251,32 @@ function renderClue(categoryIndex, clueIndex) {
   }
 
   document.querySelector("#reveal-answer").addEventListener("click", event => {
-    if (Date.now() >= deadline) {
-      expireClue();
-      return;
-    }
+    if (answeringTeam === null || !answer.hidden) return;
     stopClueTimer();
     timerPhase = "done";
     closeBuzzers();
     scheduleSound("reveal");
     timer.hidden = true;
     answer.hidden = false;
-    document.querySelector("#manual-teams").hidden = true;
-    document.querySelector("#score-controls").hidden = answeringTeam !== null;
-    document.querySelector("#cancel-team-answer").hidden = answeringTeam !== null;
+    document.querySelector("#buzz-callout-actions").hidden = false;
+    document.querySelector("#cancel-team-answer").hidden = true;
     document.querySelector("#reveal-shortcut-hint").hidden = true;
+    document.querySelector("#score-shortcut-hint").hidden = false;
     event.currentTarget.hidden = true;
     answer.focus();
   });
 
-  document.querySelectorAll(".score-button[data-player]").forEach(button => {
-    button.addEventListener("click", () => {
-      awardTeam(Number(button.dataset.player), button.dataset.correct === "true");
-    });
-  });
-
   document.querySelector("#pass-clue").addEventListener("click", () => {
+    if (answeringTeam !== null || !answer.hidden) return;
+    if (Date.now() >= deadline) {
+      expireClue();
+      return;
+    }
     scheduleSound("pass");
     settleClue();
-    leaveClue();
+    continueAfterClue();
   });
-  document.querySelector("#timeout-back").addEventListener("click", () => leaveClue());
+  document.querySelector("#timeout-back").addEventListener("click", continueAfterClue);
   function startClueTimer() {
     timerPhase = "running";
     deadline = Date.now() + duration;
@@ -2356,34 +2290,41 @@ function renderClue(categoryIndex, clueIndex) {
   screenKeyHandler = event => {
     const reveal = document.querySelector("#reveal-answer");
     const continueButton = document.querySelector("#timeout-back");
-    const scoreControls = document.querySelector("#score-controls");
     const callout = document.querySelector("#buzz-callout");
     if (!callout.hidden) {
-      const digit = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
-      const forTeam = digit && Number(digit[1]) - 1 === answeringTeam;
-      const target = event.code === "KeyR" || (forTeam && !event.shiftKey) ? "#buzz-correct"
-        : event.code === "KeyF" || (forTeam && event.shiftKey) ? "#buzz-wrong" : null;
-      if (target) document.querySelector(target).click();
       if (event.code === "Space" && !reveal.hidden) {
         reveal.click();
         return true;
       }
+      if (answer.hidden) return false;
+      const digit = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
+      const forTeam = digit && orderBefore[Number(digit[1]) - 1] === answeringTeam;
+      const target = event.code === "KeyR" || (forTeam && !event.shiftKey) ? "#buzz-correct"
+        : event.code === "KeyF" || (forTeam && event.shiftKey) ? "#buzz-wrong" : null;
+      if (target) document.querySelector(target).click();
       return !!target;
     }
+    const digit = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
+    if (digit && !event.shiftKey) {
+      const team = document.querySelector(`.manual-team[data-shortcut="${digit[1]}"]`);
+      if (team && !team.disabled && !team.closest("[hidden]")) {
+        team.click();
+        return true;
+      }
+    }
     if (event.code === "Space") {
-      const target = !reveal.hidden ? reveal : !continueButton.hidden ? continueButton : null;
+      const target = !continueButton.hidden ? continueButton : null;
       target?.click();
       return !!target;
     }
-    if (scoreControls.hidden) return false;
-    const digit = /^(?:Digit|Numpad)(\d)$/.exec(event.code);
-    if (!digit) return false;
-    const number = Number(digit[1]);
-    const button = number === 0
-      ? document.querySelector("#pass-clue")
-      : scoreControls.querySelector(`.score-button.${event.shiftKey ? "incorrect" : "correct"}[data-player="${number - 1}"]`);
-    button?.click();
-    return !!button;
+    if (event.code === "Digit0" || event.code === "Numpad0") {
+      const pass = document.querySelector("#pass-clue");
+      if (!pass.closest("[hidden]")) {
+        pass.click();
+        return true;
+      }
+    }
+    return false;
   };
 }
 
@@ -2405,20 +2346,13 @@ function completeClue(categoryIndex, clueIndex, scoring = null, previousScores =
   saveState();
 }
 
-function continueAfterClue(scoring) {
+function continueAfterClue() {
   if (allCluesPlayed()) {
     if (hasFinalClue(getTheme())) startFinal();
     else renderResults(true);
     return;
   }
   renderBoard();
-  if (!scoring) return;
-  const scored = Number.isInteger(scoring.playerIndex);
-  const penalties = (scoring.penalties || []).filter(team => team !== scoring.playerIndex);
-  if (!scored && !penalties.length) return;
-  reshuffleScoreboard(scoring.previousOrder);
-  penalties.forEach(team => showScoreEffect(team, false, scoring.value));
-  if (scored) showScoreEffect(scoring.playerIndex, scoring.isCorrect, scoring.value);
 }
 
 function startFinal() {
@@ -2527,16 +2461,19 @@ function renderFinal() {
   const scoring = final.phase === "scoring";
 
   showScreen(`
-    <section class="screen results-card final-card">
-      <p class="eyebrow final-step">${scoring ? "Trin 2 af 2 · Giv point" : "Trin 1 af 2 · Sæt jeres indsats"}</p>
-      <h1 tabindex="-1">Finalespørgsmål</h1>
+    <section class="screen final-card">
+      <div class="clue-top final-top">
+        <p class="eyebrow final-step">${scoring ? "Trin 2 af 2 · Giv point" : "Trin 1 af 2 · Sæt jeres indsats"}</p>
+      </div>
       <div class="clue-stage">
-        <p class="clue-text final-question">${escapeHtml(finalClue.clue)}</p>
+        <p class="clue-meta"><span>Finalespørgsmål</span></p>
+        <h1 class="clue-text" tabindex="-1">${escapeHtml(finalClue.clue)}</h1>
         ${scoring ? answerMarkup(finalClue.answer, true) : ""}
       </div>
-      <p class="final-instructions">${scoring
-        ? "Vælg rigtigt eller forkert for hvert hold, og beregn derefter slutresultatet."
-        : "Indtast jeres indsats, og skriv svaret på papir, før svaret vises."}</p>
+      <div class="final-controls">
+        <p class="final-instructions">${scoring
+    ? "Vælg rigtigt eller forkert for hvert hold, og beregn derefter slutresultatet."
+    : "Indtast jeres indsats."}</p>
         <form id="final-form">
           <div class="final-players score-players">
             ${rankedPlayers().map(({ index, ...player }) => `
@@ -2561,8 +2498,9 @@ function renderFinal() {
             ? `<button class="primary" id="calculate-final" type="submit" ${final.entries.every(entry => ["correct", "wrong"].includes(entry.result)) ? "" : "disabled"}>Beregn slutresultat</button>`
             : `<button class="primary" id="reveal-final" type="submit">Vis svaret</button>`}
         </form>
-      <div class="setup-actions">
-        <button class="secondary" id="cancel-final" aria-haspopup="dialog">Annuller finalen</button>
+        <div class="setup-actions">
+          <button class="secondary" id="cancel-final" aria-haspopup="dialog">Tilbage</button>
+        </div>
       </div>
       <dialog class="confirmation-dialog" id="cancel-final-dialog" aria-labelledby="cancel-final-title" aria-describedby="cancel-final-message">
         <h2 id="cancel-final-title">Annuller finalen?</h2>
@@ -3183,6 +3121,9 @@ hostObserver.observe(document.body, {
 document.addEventListener("input", queueHostView);
 if (["complete", "skipped"].includes(state.game?.final?.phase)) renderResults();
 else if (state.game?.final) renderFinal();
-else if (state.game && allCluesPlayed() && !hasFinalClue(getTheme())) renderResults();
+else if (state.game && allCluesPlayed()) {
+  if (hasFinalClue(getTheme())) startFinal();
+  else renderResults();
+}
 else if (state.game) renderBoard();
 else renderSetup();
