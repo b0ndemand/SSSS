@@ -1458,9 +1458,11 @@ function renderBuzzDialog() {
   updateBuzzUi();
 }
 
-function openBuzzDialog() {
+function openBuzzDialog({ beforeBoard = false } = {}) {
   const dialog = document.querySelector("#buzz-dialog");
   if (!state.game || dialog.open || document.querySelector("dialog[open]")) return;
+  dialog.dataset.beforeBoard = String(beforeBoard);
+  document.querySelector("#close-buzz").textContent = beforeBoard ? "Start spillet" : "Luk";
   dialog.showModal();
   renderBuzzDialog();
   document.querySelector("#close-buzz").focus();
@@ -1476,6 +1478,12 @@ function setupBuzzDialog() {
     if (event.target === dialog && outside) dialog.close();
   });
   dialog.addEventListener("close", () => {
+    if (dialog.dataset.beforeBoard === "true") {
+      dialog.dataset.beforeBoard = "false";
+      scheduleSound("start");
+      renderBoard({ intro: true });
+      return;
+    }
     const openButton = document.querySelector("#buzz-open");
     if (openButton) openButton.focus();
   });
@@ -1675,10 +1683,14 @@ function renderSetup() {
       skaalClues: pickSkaalClues(),
       buzzers: !!state.useBuzzers
     };
-    scheduleSound("start");
     saveState();
-    renderBoard({ intro: true });
-    if (state.game.buzzers) celebrationTimerId = setTimeout(openBuzzDialog, motionAllowed() ? 2600 : 300);
+    if (state.game.buzzers) {
+      showScreen(`<section class="screen setup-card"><h1 tabindex="-1">${t("gameTitle")}</h1></section>`);
+      openBuzzDialog({ beforeBoard: true });
+    } else {
+      scheduleSound("start");
+      renderBoard({ intro: true });
+    }
   });
 }
 
