@@ -319,8 +319,24 @@ function renderHost(data) {
   const controls = document.querySelector("#host-controls");
   controls.replaceChildren();
   let group = "";
+  const categories = new Map();
   (Array.isArray(view.actions) ? view.actions : []).forEach(action => {
-    if (action.group && action.group !== group) {
+    const tile = /^tile:(\d+):\d+$/.exec(action.id);
+    let container = controls;
+    if (tile) {
+      if (!categories.has(tile[1])) {
+        const category = document.createElement("section");
+        category.className = "host-category";
+        const heading = document.createElement("h4");
+        heading.textContent = String(action.group);
+        const points = document.createElement("div");
+        points.className = "host-category-points";
+        category.append(heading, points);
+        controls.appendChild(category);
+        categories.set(tile[1], points);
+      }
+      container = categories.get(tile[1]);
+    } else if (action.group && action.group !== group) {
       group = action.group;
       const heading = document.createElement("h4");
       heading.textContent = String(group);
@@ -329,14 +345,18 @@ function renderHost(data) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary host-action";
-    button.textContent = String(action.label);
+    button.textContent = tile ? String(action.label).replace(/\s+point$/i, "") : String(action.label);
+    if (tile) button.setAttribute("aria-label", `${action.group} – ${action.label}`);
     button.addEventListener("click", () => {
       if (offline || !sendToHost({ type: "host-action", action: action.id, screen: view.screen })) {
         document.querySelector("#host-status").textContent = "Ingen forbindelse – prøv igen.";
       }
     });
-    controls.appendChild(button);
+    container.appendChild(button);
   });
+  [...categories.entries()]
+    .sort(([a], [b]) => Number(b) - Number(a))
+    .forEach(([, points]) => controls.prepend(points.parentElement));
   (Array.isArray(view.wagers) ? view.wagers : []).forEach(wager => {
     const label = document.createElement("label");
     label.textContent = `Indsats for ${wager.name} (maks. ${wager.max})`;

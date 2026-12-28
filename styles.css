@@ -2175,6 +2175,16 @@ body[data-visual-theme="classic"] .clue-stage {
 #host-controls h4, #host-controls label { width: 100%; margin: 8px 0 0; }
 #host-controls label input { display: block; width: 100%; }
 .host-action { flex: 1 1 42%; min-height: 48px; }
+.host-category {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #e2c78d;
+  border-radius: var(--control-radius);
+  background: rgba(255, 255, 255, .6);
+}
+#host-controls .host-category h4 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.host-category-points { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.host-category-points .host-action { min-width: 0; padding: 8px 2px; }
 
 .buzz-team-choice {
   min-height: 60px;
