@@ -1141,6 +1141,7 @@ const BUZZ_PHONE_ID = /^[a-z0-9]{8,24}$/;
 const BUZZ_DECISION_WINDOW = 300;
 const PUBLIC_GAME_URL = "https://b0ndemand.github.io/SSSS/";
 
+let buzzWaitingForBoard = false;
 const buzzer = {
   clients: [],
   code: null,
@@ -1293,6 +1294,7 @@ function buzzStateFor(connection) {
   return {
     type: "state",
     phase: buzzer.phase,
+    started: !buzzWaitingForBoard,
     team,
     score: team !== null ? state.players[team]?.score ?? null : null,
     lockedOut: team !== null && buzzer.lockedOut.has(team),
@@ -1706,6 +1708,7 @@ function setupBuzzDialog() {
   dialog.addEventListener("close", () => {
     if (dialog.dataset.beforeBoard === "true") {
       dialog.dataset.beforeBoard = "false";
+      buzzWaitingForBoard = false;
       scheduleSound("start");
       renderBoard({ intro: true });
       return;
@@ -1921,6 +1924,7 @@ function renderSetup() {
       buzzers: !!state.useBuzzers,
       hostPhone: !!state.useHostPhone
     };
+    buzzWaitingForBoard = state.game.buzzers || state.game.hostPhone;
     saveState();
     if (state.game.buzzers || state.game.hostPhone) {
       showScreen(`<section class="screen setup-card"><h1 tabindex="-1">${t("gameTitle")}</h1></section>`);

@@ -16,6 +16,7 @@ const joinError = document.querySelector("#join-error");
 const teamList = document.querySelector("#team-list");
 const buzzButton = document.querySelector("#buzz-button");
 const buzzMessage = document.querySelector("#buzz-message");
+const recordingPanel = document.querySelector("#buzz-recording");
 const recordButton = document.querySelector("#record-sound");
 const retrySoundButton = document.querySelector("#retry-sound");
 const soundPreview = document.querySelector("#sound-preview");
@@ -50,6 +51,8 @@ let recordedSound = null;
 let previewUrl = null;
 let pendingSoundId = null;
 let soundTimer = null;
+let gameStarted = false;
+let recordingConfirmed = false;
 
 function show(name) {
   Object.entries(views).forEach(([view, element]) => { element.hidden = view !== name; });
@@ -113,6 +116,16 @@ function stopRecordingStream() {
   recordingStream = null;
 }
 
+function updateRecordingLayout() {
+  const compact = gameStarted && recordingConfirmed;
+  const wasCompact = recordingPanel.classList.contains("is-compact");
+  if (compact !== wasCompact) {
+    if (compact && recordingPanel.contains(document.activeElement)) recordingPanel.querySelector("summary").focus();
+    recordingPanel.open = !compact;
+  }
+  recordingPanel.classList.toggle("is-compact", compact);
+}
+
 function cancelCapture(message = "") {
   recordingGeneration += 1;
   clearTimeout(recordingTimer);
@@ -129,6 +142,9 @@ function clearRecordedSound() {
   clearTimeout(soundTimer);
   pendingSoundId = null;
   recordedSound = null;
+  recordingConfirmed = false;
+  updateRecordingLayout();
+  recordingPanel.open = false;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   soundPreview.removeAttribute("src");
@@ -145,6 +161,8 @@ function sendRecordedSound() {
   pendingSoundId = id;
   if (!sendToHost({ type: "buzz-sound", id, sound: recordedSound.data })) {
     pendingSoundId = null;
+    recordingConfirmed = false;
+    updateRecordingLayout();
     retrySoundButton.hidden = false;
     soundStatus.textContent = "Ingen forbindelse. Lyden er ikke sendt – prøv igen.";
     return;
@@ -154,6 +172,8 @@ function sendRecordedSound() {
   soundTimer = setTimeout(() => {
     if (pendingSoundId !== id) return;
     pendingSoundId = null;
+    recordingConfirmed = false;
+    updateRecordingLayout();
     retrySoundButton.hidden = false;
     soundStatus.textContent = "Intet svar fra spillet. Lyden er ikke bekræftet – prøv igen.";
   }, WELCOME_TIMEOUT);
@@ -168,6 +188,8 @@ async function recordSound() {
     soundStatus.textContent = "Denne browser understøtter ikke lydoptagelse.";
     return;
   }
+  recordingConfirmed = false;
+  updateRecordingLayout();
   const generation = ++recordingGeneration;
   const team = myTeam;
   recordButton.disabled = true;
@@ -277,6 +299,7 @@ function welcomeTimedOut() {
 function join(newCode) {
   if (newCode !== code) {
     clearRecordedSound();
+    gameStarted = false;
     welcomed = false;
     teams = [];
     isHost = false;
@@ -301,6 +324,8 @@ function connectionLost() {
   if (pendingSoundId) {
     clearTimeout(soundTimer);
     pendingSoundId = null;
+    recordingConfirmed = false;
+    updateRecordingLayout();
     retrySoundButton.hidden = false;
     soundStatus.textContent = "Forbindelsen blev afbrudt. Lyden er ikke bekræftet.";
   }
@@ -383,6 +408,8 @@ function handleMessage(data) {
     if (!pendingSoundId || data.id !== pendingSoundId) return;
     clearTimeout(soundTimer);
     pendingSoundId = null;
+    recordingConfirmed = data.ok === true;
+    updateRecordingLayout();
     retrySoundButton.hidden = data.ok === true;
     soundStatus.textContent = data.ok === true ? "Buzzerlyden er klar på spillets enhed."
       : String(data.message || "Lyden kunne ikke sendes. Prøv igen.");
@@ -416,6 +443,7 @@ function handleMessage(data) {
     document.querySelector("#host-status").textContent = String(data.message || "Handlingen kunne ikke udføres.");
   } else if (data.type === "ended") {
     clearRecordedSound();
+    gameStarted = false;
     code = null;
     myTeam = null;
     welcomed = false;
@@ -546,6 +574,8 @@ function renderMyTeam() {
 }
 
 function renderState(next) {
+  gameStarted = next.started === true;
+  updateRecordingLayout();
   const wasOpen = current?.phase === "open";
   current = next;
   if (next.phase !== "open") sentThisRound = false;

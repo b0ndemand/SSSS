@@ -2255,9 +2255,35 @@ body[data-visual-theme="classic"] .clue-stage {
   background: rgba(16, 30, 62, .7);
 }
 .buzz-recording summary { cursor: pointer; font-weight: 700; }
+.buzz-recording summary svg { display: none; }
 .buzz-recording p { margin: 10px 0; font-size: .9rem; }
 .buzz-recording audio { display: block; width: 100%; margin-top: 10px; }
 .buzz-recording #sound-status:empty { display: none; }
+.buzz-recording.is-compact {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 20;
+  width: 44px;
+  padding: 0;
+}
+.buzz-recording.is-compact[open] {
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 12px;
+  overflow: auto;
+}
+.buzz-recording.is-compact summary {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  list-style: none;
+}
+.buzz-recording.is-compact[open] summary { margin-left: auto; }
+.buzz-recording.is-compact summary::-webkit-details-marker { display: none; }
+.buzz-recording.is-compact summary svg { display: block; width: 22px; height: 22px; }
+.buzz-recording.is-compact summary span { display: none; }
 
 .buzz-link {
   padding: 8px 12px;
