@@ -705,8 +705,7 @@ select { min-height: 52px; }
 
 @keyframes score-change-pop {
   0% { opacity: 0; transform: translateY(8px); }
-  15%, 70% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(-8px); }
+  15%, 100% { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes score-confetti-fall {
@@ -916,8 +915,29 @@ body[data-visual-theme="classic"] .clue-stage {
 }
 
 .image-credit { margin: 5px 0; font-size: .72rem; }
-.clue-stage .image-credit { color: #fff; text-align: center; }
-.clue-stage .image-credit a { color: #fff; }
+
+.clue-screen.clue-image-compact, .final-card.clue-image-compact { gap: 14px; }
+.clue-image-compact .clue-stage { padding-block: 16px; }
+.clue-image-compact .clue-meta { margin-bottom: 8px; font-size: clamp(1rem, 1.6vw, 1.4rem); }
+.clue-image-compact .clue-text { font-size: clamp(1.4rem, 3.2vw, 2.75rem); }
+.clue-image-compact .clue-image { margin-top: 8px; }
+.clue-image-compact .answer-text {
+  margin-top: 12px;
+  padding-top: 8px;
+  font-size: clamp(1.25rem, 2.6vw, 2rem);
+}
+.clue-image-compact .final-instructions { margin-top: 8px; font-size: clamp(1rem, 1.2vw, 1.1rem); }
+.clue-image-compact .final-players { margin-block: 10px; }
+.clue-image-compact .final-player { padding: 10px; }
+.clue-image-compact .final-player-points { margin-bottom: 6px; }
+.clue-image-compact .final-wager-locked { margin-bottom: 6px; padding-block: 4px; }
+.clue-image-compact .final-player .score-player-actions { margin-top: 6px; }
+.clue-image-compact .setup-actions { margin-top: 12px; }
+
+@media (min-width: 360px) and (max-width: 760px) {
+  .clue-image-compact .final-player { flex-basis: calc(50% - 5px); padding: 8px; }
+  .clue-image-compact .final-result { font-size: 1rem; }
+}
 
 .answer-text {
   max-width: 900px;
@@ -1150,7 +1170,7 @@ body[data-visual-theme="classic"] .clue-stage {
   max-width: 65ch;
   margin: 14px auto 0;
 }
-.final-top { justify-content: center; }
+.final-top { justify-content: center; flex-wrap: wrap; }
 .final-step { margin: 0; color: var(--gold); }
 .final-players { margin: 16px 0; text-align: left; }
 .final-player { color: var(--ink); }
@@ -1428,8 +1448,6 @@ body[data-visual-theme="classic"] .clue-stage {
 .picture-editor button { min-height: 40px; padding: 8px 12px; font-size: .9rem; }
 .picture-preview { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .picture-preview img { max-width: 120px; max-height: 90px; border-radius: 6px; object-fit: contain; }
-.picture-preview label { flex: 1 1 180px; min-width: 0; font-size: .85rem; }
-.picture-preview input { display: block; width: 100%; margin-top: 4px; }
 .picture-status { margin: 0; font-size: .85rem; }
 .picture-status:empty { display: none; }
 .final-editor .picture-editor { margin-top: 14px; }
@@ -1600,6 +1618,30 @@ body[data-visual-theme="classic"] .clue-stage {
 @media (max-width: 360px) {
   .setup-card { grid-template-columns: 36px minmax(0, 1fr) auto; }
   .player-input .remove-player { grid-column: 3; justify-self: end; }
+}
+
+#app > .clue-screen:not(:has(.clue-image)), #app > .final-card:not(:has(.clue-image)) {
+  grid-template-rows: 52px 1fr auto;
+  align-items: start;
+}
+
+.clue-screen:not(:has(.clue-image)) .clue-top {
+  display: flex;
+  min-height: 52px;
+}
+
+:is(.clue-screen, .final-card):not(:has(.clue-image)) .clue-stage {
+  margin-top: clamp(0px, calc(15dvh - 60px), 140px);
+}
+
+.clue-text-compact .clue-stage { padding-block: 16px; }
+.clue-text-compact .clue-meta { margin-bottom: 8px; }
+.clue-text-compact .answer-text { margin-top: 12px; padding-top: 8px; font-size: clamp(1.25rem, 2.6vw, 2rem); }
+.clue-text-compact .final-instructions { margin-top: 8px; font-size: 1.05rem; }
+.clue-text-compact .final-players { margin-block: 10px; }
+
+:is(.clue-screen, .final-card):not(:has(.clue-image)) :is(.clue-stage, .clue-meta) {
+  animation: none;
 }
 
 .tile-zoom {

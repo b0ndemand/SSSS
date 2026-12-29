@@ -9,6 +9,7 @@ const PLAYER_COLORS = ["#3478db", "#d94b73", "#258568", "#8957c7", "#e58a24", "#
 const PLAYER_COLOR_NAMES = ["Blå", "Rød", "Grøn", "Lilla", "Orange", "Turkis", "Gul", "Brun"];
 
 let clueTimerId = null;
+let clueImageObserver = null;
 let audioContext = null;
 let masterGain = null;
 
@@ -649,6 +650,7 @@ function setupInfoDialog() {
   const toggle = document.querySelector("#info-toggle");
   const dialog = document.querySelector("#info-dialog");
   toggle.addEventListener("click", () => {
+    updateImageCredits();
     clueTimerControl?.pause();
     dialog.showModal();
     document.querySelector("#close-info").focus();
@@ -782,6 +784,35 @@ function addPhotoQuestions(saved) {
   }
 }
 
+// Replaces the built-in quizzes once per published version; other themes are left alone.
+function syncPublishedQuizzes(saved) {
+  if (saved.game || saved.publishedQuizzesVersion === PUBLISHED_QUIZZES_VERSION) return saved;
+  const published = JSON.parse(JSON.stringify(PUBLISHED_QUIZZES), (_, value) =>
+    typeof value === "string" && value.startsWith("photo:") ? PHOTO_IMAGES[value.slice(6)] : value);
+  const themes = [...saved.themes];
+  published.forEach(theme => {
+    const index = themes.findIndex(item => item.id === theme.id);
+    if (index === -1) themes.push(theme);
+    else themes[index] = theme;
+  });
+  const updated = {
+    ...saved,
+    themes,
+    publishedQuizzesVersion: PUBLISHED_QUIZZES_VERSION,
+    photoQuestionsMigrated: true,
+    photoQuestionsSkipped: []
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    photoMigrationNotice = "";
+    return updated;
+  } catch (error) {
+    console.warn("De nye quizspørgsmål kunne ikke gemmes.", error);
+    photoMigrationNotice = "De nye quizspørgsmål kunne ikke gemmes. Frigør plads i browseren og genindlæs siden.";
+    return saved;
+  }
+}
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -862,7 +893,7 @@ function loadState() {
         console.warn("Quizdata kunne ikke gemmes efter indlæsning.", error);
         showStorageWarning();
       }
-      const migrated = addPhotoQuestions(saved);
+      const migrated = addPhotoQuestions(syncPublishedQuizzes(saved));
       if (!photoMigrationNotice && migrated.photoQuestionsSkipped?.length) {
         photoMigrationNotice = `Billedspørgsmål blev ikke tilføjet i disse ændrede kategorier: ${migrated.photoQuestionsSkipped.join(", ")}.`;
       }
@@ -876,7 +907,7 @@ function loadState() {
   initial.quizQuestions2026v5Migrated = true;
   applyPlayerColors(initial.players);
   applyQuizDataCorrections(initial.themes);
-  return addPhotoQuestions(initial);
+  return addPhotoQuestions(syncPublishedQuizzes(initial));
 }
 
 function showStorageWarning() {
@@ -1062,7 +1093,117 @@ function showScreen(markup) {
   document.querySelector("#game-status").textContent = "";
   app.innerHTML = markup;
   updateBuzzUi();
+  setupClueImageSizing();
+  fitQuestionText();
   if (restoreFocus) app.querySelector("h1").focus();
+}
+
+// Measures the later states too, so revealing the answer or scoring never resizes the question.
+function tallestQuestionHeight(screen) {
+  // Ignore the full-page stretch, so spare space can be measured.
+  screen.style.minHeight = "0";
+  const height = () => screen.getBoundingClientRect().height;
+  let tallest = height();
+  if (screen.matches(".clue-screen")) {
+    const parts = Array.from(screen.querySelectorAll(
+      "#answer, #manual-teams, #clue-timeout, #buzz-callout, #buzz-reveal-actions, #buzz-callout-actions, #reveal-shortcut-hint, #score-shortcut-hint"
+    ), element => ({ element, hidden: element.hidden }));
+    for (const visible of [
+      ["manual-teams", "clue-timeout"],
+      ["buzz-callout", "buzz-reveal-actions", "reveal-shortcut-hint"],
+      ["answer", "buzz-callout", "buzz-callout-actions", "score-shortcut-hint"]
+    ]) {
+      for (const { element } of parts) element.hidden = !visible.includes(element.id);
+      tallest = Math.max(tallest, height());
+    }
+    for (const { element, hidden } of parts) element.hidden = hidden;
+  } else if (screen.querySelector("#show-final-answer")) {
+    const template = document.createElement("template");
+    template.innerHTML = answerMarkup(localized(getTheme().finalClue, "answer"), true);
+    const added = [template.content.firstElementChild];
+    screen.querySelector(".clue-stage").append(added[0]);
+    for (const player of screen.querySelectorAll(".final-player")) {
+      const actions = document.createElement("div");
+      actions.className = "score-player-actions";
+      actions.innerHTML = `<button class="score-button final-result" type="button">${t("correct")}</button>`;
+      player.append(actions);
+      added.push(actions);
+    }
+    tallest = Math.max(tallest, height());
+    added.forEach(element => element.remove());
+  }
+  screen.style.minHeight = "";
+  return tallest;
+}
+
+function fitQuestionText() {
+  const screen = document.querySelector("#app > .clue-screen, #app > .final-card");
+  if (!screen || screen.querySelector(".clue-image")) return;
+  const stage = screen.querySelector(".clue-stage");
+  const question = screen.querySelector(".clue-text");
+  screen.classList.remove("clue-text-compact");
+  stage.style.marginTop = "";
+  question.style.fontSize = "";
+  const padding = getComputedStyle(document.querySelector("#app"));
+  // The extra 8px covers the team-colored border, which only exists once a team is picked.
+  const availableHeight = window.innerHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom) - 8;
+  const overflow = () => tallestQuestionHeight(screen) - availableHeight;
+  let excess = overflow();
+  if (excess <= 0) return;
+  const spacing = parseFloat(getComputedStyle(stage).marginTop);
+  stage.style.marginTop = `${Math.max(0, spacing - excess)}px`;
+  if (overflow() <= 0) return;
+  screen.classList.add("clue-text-compact");
+  for (let size = parseFloat(getComputedStyle(question).fontSize) - 2; overflow() > 0 && size >= 22; size -= 2) {
+    question.style.fontSize = `${size}px`;
+  }
+  // Compacting can free more than was needed; give the rest back above the question.
+  stage.style.marginTop = "0px";
+  stage.style.marginTop = `${Math.min(spacing, Math.max(0, -overflow()))}px`;
+}
+
+function fitClueImage() {
+  const minimumImageHeight = 80;
+  const image = document.querySelector("#app .clue-image");
+  if (!image?.complete || !image.naturalWidth) return;
+  const screen = image.closest(".clue-screen, .final-card");
+  if (!screen) return;
+  screen.classList.remove("clue-image-compact");
+  image.style.maxHeight = "";
+  const padding = getComputedStyle(document.querySelector("#app"));
+  const availableHeight = window.innerHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom);
+  let overflow = screen.getBoundingClientRect().height - availableHeight;
+  if (image.getBoundingClientRect().height - overflow < minimumImageHeight) {
+    screen.classList.add("clue-image-compact");
+    overflow = screen.getBoundingClientRect().height - availableHeight;
+  }
+  if (overflow > 0) {
+    image.style.maxHeight = `${Math.max(minimumImageHeight, Math.floor(image.getBoundingClientRect().height - overflow))}px`;
+  }
+}
+
+function setupClueImageSizing() {
+  clueImageObserver?.disconnect();
+  clueImageObserver = null;
+  const image = document.querySelector("#app .clue-image");
+  if (!image) return;
+  image.addEventListener("load", fitClueImage, { once: true });
+  if (typeof ResizeObserver !== "undefined") {
+    const screen = image.closest(".clue-screen, .final-card");
+    if (!screen) return;
+    let frame = null;
+    clueImageObserver = new ResizeObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (image.isConnected) fitClueImage();
+      });
+    });
+    clueImageObserver.observe(screen);
+    clueImageObserver.observe(screen.querySelector(".clue-stage"));
+    clueImageObserver.observe(screen.lastElementChild);
+  }
+  fitClueImage();
 }
 
 function answerMarkup(answer, visible = false) {
@@ -1160,9 +1301,7 @@ function showScoreEffect(playerIndex, isCorrect, value) {
   }
 
   setTimeout(() => {
-    change.remove();
     callout.querySelector(".score-confetti-layer")?.remove();
-    callout.classList.remove("score-chip--negative");
   }, 2100);
 }
 
@@ -1585,7 +1724,7 @@ function hostActions() {
   }
   ["buzz-correct", "buzz-wrong", "cancel-team-answer", "reveal-answer", "timeout-back",
     "pass-clue", "undo-score", "finish-game", "back-board", "undo-final", "start-final", "end-game",
-    "reveal-final", "calculate-final", "cancel-final"].forEach(id => add(id, document.getElementById(id)));
+    "reveal-final", "show-final-answer", "calculate-final", "cancel-final"].forEach(id => add(id, document.getElementById(id)));
   document.querySelectorAll(".final-result").forEach(button => {
     const team = Number(button.dataset.player);
     add(`final:${team}:${button.dataset.result}`, button,
@@ -2590,7 +2729,7 @@ function continueAfterClue() {
 
 function startFinal() {
   state.game.final = {
-    phase: "question",
+    phase: "wager",
     entries: state.players.map(() => ({ wager: "0", result: "" }))
   };
   saveState();
@@ -2667,7 +2806,7 @@ function renderResults(celebrate = false) {
     state.players = state.players.map(player => ({ ...player, score: 0 }));
     updateSavedQuizQuestions(state);
     saveState();
-    state = addPhotoQuestions(state);
+    state = addPhotoQuestions(syncPublishedQuizzes(state));
     renderSetup();
   }
 
@@ -2692,31 +2831,47 @@ function renderFinal() {
   stopClueTimer();
   applyVisualTheme();
   const final = state.game.final;
-  const finalClue = getTheme().finalClue;
+  const theme = getTheme();
+  const finalClue = theme.finalClue;
   const scoring = final.phase === "scoring";
+  const answering = final.phase === "answering";
+  const wagering = !scoring && !answering;
+  const category = finalClue.category?.trim() || theme.name;
+  const duration = 30000;
+  if (answering && !Number.isFinite(final.answerDeadline)) {
+    final.answerDeadline = Date.now() + (final.remainingMs ?? duration);
+    delete final.remainingMs;
+    saveState();
+  }
 
   showScreen(`
     <section class="screen final-card">
       <div class="clue-top final-top">
-        <p class="eyebrow final-step">${scoring ? "Trin 2 af 2 · Giv point" : "Trin 1 af 2 · Sæt jeres indsats"}</p>
+        <p class="eyebrow final-step">${scoring ? "Trin 3 af 3 · Giv point" : answering
+    ? "Trin 2 af 3 · Skriv jeres svar" : "Trin 1 af 3 · Sæt jeres indsats"}</p>
+        ${answering ? `<div class="clue-timer" role="timer" aria-label="${t("timeRemaining")}">
+          <span>${t("timeRemaining")}</span> <strong id="final-timer-value">30</strong> sek.
+        </div>` : ""}
       </div>
       <div class="clue-stage">
-        <p class="clue-meta"><span>Finalespørgsmål</span></p>
-        <h1 class="clue-text" tabindex="-1">${escapeHtml(finalClue.clue)}</h1>
-        ${clueImageMarkup(finalClue)}
+        <p class="clue-meta"><span>${wagering ? "Finalekategori" : escapeHtml(category)}</span></p>
+        <h1 class="clue-text" tabindex="-1">${escapeHtml(wagering ? category : finalClue.clue)}</h1>
+        ${wagering ? "" : clueImageMarkup(finalClue)}
         ${scoring ? answerMarkup(finalClue.answer, true) : ""}
       </div>
       <div class="final-controls">
         <p class="final-instructions">${scoring
     ? "Vælg rigtigt eller forkert for hvert hold, og beregn derefter slutresultatet."
-    : "Indtast jeres indsats."}</p>
+    : answering ? "Indsatserne er låst. I har 30 sekunder til at skrive jeres svar på papir."
+      : "Indtast jeres indsats og gør jer klar til at skrive jeres svar ned på et stykke papir"}</p>
+        ${answering ? `<p class="clue-timeout" id="final-timeout" role="status" hidden>Tiden er gået – læg blyanterne!</p>` : ""}
         <form id="final-form">
           <div class="final-players score-players">
             ${rankedPlayers().map(({ index, ...player }) => `
               <div class="final-player score-player team-colored" style="--team-color: ${playerColor(player, index)}">
                 <div class="score-player-name">${escapeHtml(player.name)}</div>
                 <p class="final-player-points">${player.score} ${t("points")}</p>
-                ${scoring
+                ${!wagering
                   ? `<p class="final-wager-locked">Indsats <strong>${Number(final.entries[index].wager)}</strong></p>`
                   : `<label for="final-wager-${index}">Indsats (maks. ${Math.max(0, player.score)})</label>
                 <input id="final-wager-${index}" class="final-wager" data-player="${index}" type="number"
@@ -2732,7 +2887,8 @@ function renderFinal() {
           </div>
           ${scoring
             ? `<button class="primary" id="calculate-final" type="submit" ${final.entries.every(entry => ["correct", "wrong"].includes(entry.result)) ? "" : "disabled"}>Beregn slutresultat</button>`
-            : `<button class="primary" id="reveal-final" type="submit">Vis svaret</button>`}
+            : answering ? `<button class="primary" id="show-final-answer" type="submit">Vis svaret</button>`
+              : `<button class="primary" id="reveal-final" type="submit">Lås indsatser og vis spørgsmålet</button>`}
         </form>
         <div class="setup-actions">
           <button class="secondary" id="cancel-final" aria-haspopup="dialog">Tilbage</button>
@@ -2748,7 +2904,53 @@ function renderFinal() {
       </dialog>
     </section>
   `);
-  setHostAnswer(localized(finalClue, "answer"));
+  setHostAnswer(scoring ? localized(finalClue, "answer") : null);
+
+  let expired = false;
+  if (answering) {
+    const timer = document.querySelector(".clue-timer");
+    const timerValue = document.querySelector("#final-timer-value");
+    const holds = new Set();
+    let lastTimerSecond = null;
+    function updateTimer() {
+      const remaining = Math.max(0, final.answerDeadline - Date.now());
+      const seconds = Math.ceil(remaining / 1000);
+      if (seconds !== lastTimerSecond) {
+        lastTimerSecond = seconds;
+        if (seconds > 0 && seconds <= 3) scheduleSound("tick");
+      }
+      timerValue.textContent = String(seconds);
+      timer.style.setProperty("--time-left", remaining / duration);
+      timer.classList.toggle("ending", remaining <= 3000 && remaining > 0);
+      if (remaining <= 0) {
+        expired = true;
+        document.querySelector("#final-timeout").hidden = false;
+        return;
+      }
+      clueTimerId = setTimeout(updateTimer, Math.min(remaining, 250));
+    }
+    clueTimerControl = {
+      pause(reason = "info") {
+        if (expired || holds.has(reason)) return;
+        if (!holds.size) {
+          final.remainingMs = Math.max(0, final.answerDeadline - Date.now());
+          delete final.answerDeadline;
+          stopClueTimer();
+          saveState();
+        }
+        holds.add(reason);
+      },
+      resume(reason = "info") {
+        if (!holds.delete(reason) || holds.size || expired) return;
+        final.answerDeadline = Date.now() + final.remainingMs;
+        delete final.remainingMs;
+        saveState();
+        updateTimer();
+      }
+    };
+    updateTimer();
+    if (document.querySelector("#info-dialog").open) clueTimerControl.pause();
+  }
 
   function cancelFinal() {
     delete state.game.final;
@@ -2757,10 +2959,14 @@ function renderFinal() {
   }
   const cancelDialog = document.querySelector("#cancel-final-dialog");
   document.querySelector("#cancel-final").addEventListener("click", () => {
-    const hasInput = scoring || final.entries.some(entry => Number(entry.wager) > 0);
-    if (hasInput) cancelDialog.showModal();
+    const hasInput = !wagering || final.entries.some(entry => Number(entry.wager) > 0);
+    if (hasInput) {
+      clueTimerControl?.pause("cancel");
+      cancelDialog.showModal();
+    }
     else cancelFinal();
   });
+  cancelDialog.addEventListener("close", () => clueTimerControl?.resume("cancel"));
   document.querySelector("#keep-final").addEventListener("click", () => cancelDialog.close());
   document.querySelector("#confirm-cancel-final").addEventListener("click", () => {
     cancelDialog.close();
@@ -2788,9 +2994,20 @@ function renderFinal() {
   document.querySelector("#final-form").addEventListener("submit", event => {
     event.preventDefault();
     if (!event.currentTarget.reportValidity()) return;
-    if (!scoring) {
+    if (wagering) {
+      final.phase = "answering";
+      final.answerDeadline = Date.now() + duration;
+      saveState();
+      renderFinal();
+      document.querySelector(".clue-text").focus();
+      return;
+    }
+    if (answering) {
+      stopClueTimer();
       scheduleSound("reveal");
       final.phase = "scoring";
+      delete final.answerDeadline;
+      delete final.remainingMs;
       saveState();
       renderFinal();
       document.querySelector("#answer").focus();
@@ -2822,7 +3039,7 @@ function isQuizImage(value) {
 
 function clueImageMarkup(clue) {
   if (!isQuizImage(clue.image)) return "";
-  return `<img class="clue-image" src="${clue.image}" alt="${escapeHtml(clue.imageAlt || "Billede til spørgsmålet")}">${imageCreditMarkup(clue)}`;
+  return `<img class="clue-image" src="${clue.image}" alt="${escapeHtml(clue.imageAlt || "Billede til spørgsmålet")}">`;
 }
 
 function imageCreditMarkup(clue) {
@@ -2830,6 +3047,24 @@ function imageCreditMarkup(clue) {
       !/^https?:\/\//i.test(clue.imageLicense || "")) return "";
   return `<p class="image-credit">Foto: <a href="${escapeHtml(clue.imageSource)}" target="_blank" rel="noopener noreferrer">${escapeHtml(clue.imageCredit)}</a>
     · <a href="${escapeHtml(clue.imageLicense)}" target="_blank" rel="noopener noreferrer">${escapeHtml(clue.imageLicenseName || "Licens")}</a> · tilpasset</p>`;
+}
+
+function updateImageCredits() {
+  const theme = getTheme();
+  const entry = (label, clue) => {
+    const credit = isQuizImage(clue?.image) ? imageCreditMarkup(clue) : "";
+    return credit ? `<div><strong>${escapeHtml(label)}</strong>${credit}</div>` : "";
+  };
+  const credits = theme.categories.flatMap(category => category.clues.map(clue =>
+    entry(`${category.name} · ${clue.value} point`, clue)
+  ));
+  if (!state.game || ["answering", "scoring", "complete"].includes(state.game.final?.phase)) {
+    credits.push(entry("Finale", theme.finalClue));
+  }
+  const section = document.querySelector("#image-credits");
+  document.querySelector("#image-credit-list").innerHTML = credits.join("");
+  section.hidden = !credits.some(Boolean);
+  section.open = false;
 }
 
 function quizImageFields(clue) {
@@ -2895,6 +3130,7 @@ async function exportQuiz(theme) {
     })),
     ...(theme.finalClue && (theme.finalClue.clue.trim() || theme.finalClue.answer.trim() || theme.finalClue.image)
       ? { finalClue: { clue: theme.finalClue.clue, answer: theme.finalClue.answer,
+        ...(theme.finalClue.category ? { category: theme.finalClue.category } : {}),
         ...quizImageFields(theme.finalClue) } }
       : {})
   };
@@ -2983,7 +3219,9 @@ function parseQuizFile(text) {
     };
   });
   const finalClue = quiz.finalClue && typeof quiz.finalClue === "object"
-    ? { clue: field(quiz.finalClue.clue, 2000), answer: field(quiz.finalClue.answer, 2000), ...imageFields(quiz.finalClue) }
+    ? { clue: field(quiz.finalClue.clue, 2000), answer: field(quiz.finalClue.answer, 2000),
+      ...(quiz.finalClue.category !== undefined ? { category: field(quiz.finalClue.category, 200) } : {}),
+      ...imageFields(quiz.finalClue) }
     : null;
   return {
     name: field(quiz.name, 60).trim() || "Importeret quiz",
@@ -3220,9 +3458,6 @@ function pictureEditorMarkup() {
     <div class="picture-preview" hidden>
       <img alt="Forhåndsvisning af billedet">
       <div class="picture-credit"></div>
-      <label>Beskriv billedet (valgfrit)
-        <input class="picture-alt" type="text" maxlength="300">
-      </label>
       <button class="secondary picture-remove" type="button">Fjern billede</button>
     </div>
     <p class="picture-status" role="status"></p>
@@ -3235,7 +3470,6 @@ function setupPictureEditor(container, clue, attach, onChange) {
   const preview = container.querySelector(".picture-preview");
   const image = preview.querySelector("img");
   const credit = preview.querySelector(".picture-credit");
-  const alt = container.querySelector(".picture-alt");
   const remove = container.querySelector(".picture-remove");
   const status = container.querySelector(".picture-status");
   const refresh = () => {
@@ -3245,7 +3479,6 @@ function setupPictureEditor(container, clue, attach, onChange) {
     if (valid) image.src = clue.image;
     else image.removeAttribute("src");
     credit.innerHTML = valid ? imageCreditMarkup(clue) : "";
-    alt.value = clue.imageAlt || "";
     choose.textContent = clue.image ? "Skift billede" : "Tilføj billede";
     if (clue.image && !valid) status.textContent = "Billedet kunne ikke vises. Vælg et nyt billede eller fjern det.";
   };
@@ -3303,15 +3536,6 @@ function setupPictureEditor(container, clue, attach, onChange) {
       status.textContent = error.message;
     }
   });
-  alt.addEventListener("input", () => {
-    try {
-      commit(() => { clue.imageAlt = alt.value; });
-      status.textContent = "";
-    } catch (error) {
-      alt.value = clue.imageAlt || "";
-      status.textContent = error.message;
-    }
-  });
   refresh();
 }
 
@@ -3351,6 +3575,8 @@ function renderThemeEditor() {
     <div id="final-editor" class="final-editor">
       <p class="final-editor-kicker">Valgfrit</p>
       <h2>Finalespørgsmål</h2>
+      <label for="final-category">Kategori (vises før indsatserne låses)</label>
+      <input id="final-category" type="text" maxlength="200" placeholder="${escapeHtml(theme.name)}" value="${escapeHtml(finalClue.category || "")}">
       <label for="final-clue">Spørgsmål</label>
       <textarea id="final-clue" aria-describedby="incomplete-fields-hint">${escapeHtml(localized(finalClue, "clue"))}</textarea>
       <label for="final-answer">Svar</label>
@@ -3385,6 +3611,11 @@ function renderThemeEditor() {
     field.addEventListener("input", () => {
       if (!theme.finalClue) theme.finalClue = finalClue;
       theme.finalClue[field.id === "final-clue" ? "clue" : "answer"] = field.value;
+      saveState();
+    });
+    document.querySelector("#final-category").addEventListener("input", event => {
+      if (!theme.finalClue) theme.finalClue = finalClue;
+      theme.finalClue.category = event.target.value;
       saveState();
     });
   });
@@ -3562,6 +3793,8 @@ updatePageTitle();
 function updateResponsiveLayout() {
   resizeEditorTextareas();
   updateBoardOverflow();
+  requestAnimationFrame(fitClueImage);
+  requestAnimationFrame(fitQuestionText);
 }
 window.addEventListener("resize", updateResponsiveLayout);
 if (typeof ResizeObserver !== "undefined") {
