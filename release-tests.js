@@ -179,6 +179,16 @@ async function run() {
       "Edit overwritten");
   });
 
+  await test("A newly published quiz is added without overwriting edits to older ones", async () => {
+    const saved = structuredClone(seed);
+    saved.themes[0].categories[0].clues[0].clue = "My edited question";
+    saved.publishedQuizzesVersion = 1;
+    const frame = await fixture(html, saved), w = frame.contentWindow;
+    assert(w.eval("state.themes[0].categories[0].clues[0].clue") === "My edited question", "Edit overwritten");
+    assert(w.eval("state.themes.some(theme => theme.id === 'fjollerier-for-trediverne' && isThemePlayable(theme))"),
+      "New quiz missing");
+  });
+
   await test("Storage failures are visible across screens; retry saves pending edits", async () => {
     const frame = await fixture(html), w = frame.contentWindow, d = frame.contentDocument;
     d.querySelector("#edit-themes").click();
@@ -254,7 +264,7 @@ async function run() {
     }
   });
 
-  await test("Both quizzes have playable questions, decodable photos and portable credits", async () => {
+  await test("Built-in quizzes have playable questions, decodable photos and portable credits", async () => {
     const frame = await fixture(html), w = frame.contentWindow;
     assert(w.eval("state.themes.every(isThemePlayable)"), "Built-in quiz is incomplete");
     const quizzes = w.eval("structuredClone(state.themes)");
