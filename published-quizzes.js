@@ -1,7 +1,9 @@
-// Raise the version whenever these quizzes change, so existing players receive them.
-const PUBLISHED_QUIZZES_VERSION = 1;
+// When a quiz changes, raise the version and set that quiz's publishedIn to it.
+// Players only receive quizzes newer than what they have, so other edits are kept.
+const PUBLISHED_QUIZZES_VERSION = 2;
 const PUBLISHED_QUIZZES = [
   {
+    "publishedIn": 1,
     "id": "year-that-passed",
     "name": "Året der gik 2026",
     "categories": [
@@ -212,6 +214,7 @@ const PUBLISHED_QUIZZES = [
     }
   },
   {
+    "publishedIn": 1,
     "id": "theme-1798413212386-6113f67b8b006",
     "name": "Året der gik 2026 [DK]",
     "visualTheme": "newyear",
@@ -414,6 +417,155 @@ const PUBLISHED_QUIZZES = [
       "clue": "Hvilket ord blev kåret som årets ord i Danmark i 2026 af DR og Dansk Sprognævn?",
       "answer": "Menneskeskabt.",
       "source": "https://sproget.dk/aarets-ord-2026-er-fundet-menneskeskabt/"
+    }
+  },
+  {
+    "publishedIn": 2,
+    "id": "fjollerier-for-trediverne",
+    "name": "Fjollerier for trediverne",
+    "visualTheme": "newyear",
+    "categories": [
+      {
+        "name": "Nostalgi",
+        "clues": [
+          {
+            "value": 100,
+            "clue": "Hvilket dansk-norsk band sang i 1997 om at være en Barbie-pige, man gerne må klæde af?",
+            "answer": "Aqua.",
+            "source": "https://en.wikipedia.org/wiki/Barbie_Girl"
+          },
+          {
+            "value": 200,
+            "clue": "Du skulle fodre den og samle dens lort op, og den døde alligevel, mens du sad i matematik. Hvad hed det japanske lommedyr?",
+            "answer": "Tamagotchi.",
+            "source": "https://en.wikipedia.org/wiki/Tamagotchi"
+          },
+          {
+            "value": 300,
+            "clue": "Hvilken TV 2-trold kunne man styre med telefonens taster – til forældrenes store glæde, når regningen kom?",
+            "answer": "Hugo (Skærmtrolden Hugo).",
+            "source": "https://da.wikipedia.org/wiki/Sk%C3%A6rmtrolden_Hugo"
+          },
+          {
+            "value": 400,
+            "clue": "Brødrene Olsen vandt Eurovision i 2000 og gav mor bløde knæ. Hvad hed sangen på dansk?",
+            "answer": "Smuk som et stjerneskud.",
+            "source": "https://da.wikipedia.org/wiki/Smuk_som_et_stjerneskud"
+          },
+          {
+            "value": 500,
+            "clue": "Hvem vandt den allerførste danske Robinson Ekspedition i 1998? (Fornavnet er nok.)",
+            "answer": "Regina (Pedersen).",
+            "source": "https://da.wikipedia.org/wiki/Robinson_Ekspeditionen_1998"
+          }
+        ]
+      },
+      {
+        "name": "Voksenlivet",
+        "clues": [
+          {
+            "value": 100,
+            "clue": "Hvad hedder IKEA-reolen med firkantede rum, som står i hvert andet hjem – ofte fyldt med vinylplader, ingen afspiller?",
+            "answer": "Kallax.",
+            "source": "https://www.ikea.com/dk/da/cat/kallax-serie-27534/"
+          },
+          {
+            "value": 200,
+            "clue": "Du vågner med hovedpine og syv beskeder, du ikke tør åbne. Hvad kalder man den ekstra skam, der følger med tømmermændene?",
+            "answer": "Moralske tømmermænd.",
+            "source": "https://ordnet.dk/ddo/ordbog?query=t%C3%B8mmerm%C3%A6nd"
+          },
+          {
+            "value": 300,
+            "clue": "Hvilken blå australsk hundehvalp får forældre i 30'erne til at tude over børnefjernsyn?",
+            "answer": "Bluey.",
+            "source": "https://en.wikipedia.org/wiki/Bluey_(2018_TV_series)"
+          },
+          {
+            "value": 400,
+            "clue": "Din ven praler af sit F5-lån til middagen, mens du kæmper for ikke at falde i søvn. Hvor tit får han ny rente?",
+            "answer": "Hvert 5. år.",
+            "source": "https://pluspenge.dk/rentetilpasningslaan-f5-hvad-er-det/"
+          },
+          {
+            "value": 500,
+            "clue": "Et studie fra 2005 tog tid med stopur i fem lande. Hvor længe varede et samleje typisk (medianen)? Tættere end 1½ minut tæller.",
+            "answer": "5,4 minutter (godkend 3,9–6,9 minutter).",
+            "source": "https://pubmed.ncbi.nlm.nih.gov/16422843/"
+          }
+        ]
+      },
+      {
+        "name": "Helt tæt på",
+        "clues": [
+          {
+            "value": 100,
+            "clue": "Vi har zoomet ind. Hvilken ting har sat gang i mange af dine fredage?",
+            "answer": "En proptrækker.",
+            "image": "photo:zoom-cork",
+            "imageAlt": "Nærbillede af en hverdagsting",
+            "imageCredit": "R. Henrik Nilsson (beskåret)",
+            "imageSource": "https://commons.wikimedia.org/wiki/File:2010s_Farmitaly_Medal_double_hinged_waiters_corkscrew_with_yellow_plastic_handle_AbaCut_Extra_foil_cutter_Long_Cork_spiral_and_Fendu_Wine_advertising.jpg",
+            "imageLicenseName": "CC BY 4.0",
+            "imageLicense": "https://creativecommons.org/licenses/by/4.0/",
+            "source": "https://commons.wikimedia.org/wiki/File:2010s_Farmitaly_Medal_double_hinged_waiters_corkscrew_with_yellow_plastic_handle_AbaCut_Extra_foil_cutter_Long_Cork_spiral_and_Fendu_Wine_advertising.jpg"
+          },
+          {
+            "value": 200,
+            "clue": "Gul, lodden og god til at blive slået til – nej, det er ikke din ekskæreste. Hvad er det?",
+            "answer": "En tennisbold.",
+            "image": "photo:zoom-tennis",
+            "imageAlt": "Nærbillede af en hverdagsting",
+            "imageCredit": "Horia Varlan (beskåret)",
+            "imageSource": "https://commons.wikimedia.org/wiki/File:Tennis_Ball_Felt_Zoom-In_View.jpg",
+            "imageLicenseName": "CC BY 2.0",
+            "imageLicense": "https://creativecommons.org/licenses/by/2.0/",
+            "source": "https://commons.wikimedia.org/wiki/File:Tennis_Ball_Felt_Zoom-In_View.jpg"
+          },
+          {
+            "value": 300,
+            "clue": "Den kan gøre parmesan til sne – og dine knoer til hakkekød. Hvad er det?",
+            "answer": "Et rivejern.",
+            "image": "photo:zoom-grater",
+            "imageAlt": "Nærbillede af en hverdagsting",
+            "imageCredit": "Hutschi (beskåret)",
+            "imageSource": "https://commons.wikimedia.org/wiki/File:Kartoffelreibe.jpg",
+            "imageLicenseName": "CC BY-SA 3.0",
+            "imageLicense": "https://creativecommons.org/licenses/by-sa/3.0/",
+            "source": "https://commons.wikimedia.org/wiki/File:Kartoffelreibe.jpg"
+          },
+          {
+            "value": 400,
+            "clue": "Den har været inde i din mund hver morgen – forhåbentlig. Hvad er det?",
+            "answer": "En tandbørste.",
+            "image": "photo:zoom-brush",
+            "imageAlt": "Nærbillede af en hverdagsting",
+            "imageCredit": "Jonas Bergsten (beskåret)",
+            "imageSource": "https://commons.wikimedia.org/wiki/File:Toothbrush_20050716_004.jpg",
+            "imageLicenseName": "Public domain",
+            "imageLicense": "https://commons.wikimedia.org/wiki/File:Toothbrush_20050716_004.jpg",
+            "source": "https://commons.wikimedia.org/wiki/File:Toothbrush_20050716_004.jpg"
+          },
+          {
+            "value": 500,
+            "clue": "Den siger RRRATSCH og sidder på børnesko – og måske på noget i natbordsskuffen. Hvad er det?",
+            "answer": "Velcro (burrebånd).",
+            "image": "photo:zoom-velcro",
+            "imageAlt": "Stærkt forstørret nærbillede af en hverdagsting",
+            "imageCredit": "Trazyanderson (beskåret)",
+            "imageSource": "https://commons.wikimedia.org/wiki/File:Velcro_photomicrograph.jpg",
+            "imageLicenseName": "CC BY-SA 4.0",
+            "imageLicense": "https://creativecommons.org/licenses/by-sa/4.0/",
+            "source": "https://commons.wikimedia.org/wiki/File:Velcro_photomicrograph.jpg"
+          }
+        ]
+      }
+    ],
+    "finalClue": {
+      "category": "Danmark uden tøj",
+      "clue": "I hvilket år blev Danmark det første land i verden til at frigive billedpornografi?",
+      "answer": "1969 (tekstporno blev fri i 1967).",
+      "source": "https://www.dr.dk/nyheder/kultur/historie/konservativ-minister-gjorde-porno-lovlig-goere-interessen-mindre-han-tog"
     }
   }
 ];

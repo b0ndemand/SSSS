@@ -784,13 +784,13 @@ function addPhotoQuestions(saved) {
   }
 }
 
-// Replaces the built-in quizzes once per published version; other themes are left alone.
+// Adds or replaces only the built-in quizzes published since the player's last version.
 function syncPublishedQuizzes(saved) {
   if (saved.game || saved.publishedQuizzesVersion === PUBLISHED_QUIZZES_VERSION) return saved;
   const published = JSON.parse(JSON.stringify(PUBLISHED_QUIZZES), (_, value) =>
     typeof value === "string" && value.startsWith("photo:") ? PHOTO_IMAGES[value.slice(6)] : value);
   const themes = [...saved.themes];
-  published.forEach(theme => {
+  published.filter(theme => theme.publishedIn > (saved.publishedQuizzesVersion || 0)).forEach(({ publishedIn, ...theme }) => {
     const index = themes.findIndex(item => item.id === theme.id);
     if (index === -1) themes.push(theme);
     else themes[index] = theme;
