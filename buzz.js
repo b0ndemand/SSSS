@@ -498,6 +498,7 @@ function renderHost(data) {
   document.querySelector("#host-status").textContent = "";
   document.querySelector("#host-view-title").textContent = String(view.title || "");
   document.querySelector("#host-question").textContent = String(view.question || "");
+  document.querySelector("#host-image-note").hidden = view.hasImage !== true;
   const answer = document.querySelector("#host-answer");
   answer.hidden = typeof data.answer !== "string";
   document.querySelector("#host-answer-text").textContent = data.answer || "";

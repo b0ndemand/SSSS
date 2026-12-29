@@ -100,6 +100,7 @@ const QUIZ_DATA_CORRECTIONS = {
   }
 };
 
+let photoMigrationNotice = "";
 let state = loadState();
 
 function soundVolume() {
@@ -704,10 +705,7 @@ function fillNewQuizQuestions(saved) {
         Object.assign(clue, clone(seedClue));
       }
     });
-    if (!theme.finalClue ||
-        (!theme.finalClue.clue.trim() && !theme.finalClue.answer.trim())) {
-      theme.finalClue = clone(seedTheme.finalClue);
-    }
+    if (!theme.finalClue) theme.finalClue = clone(seedTheme.finalClue);
   }
   saved.quizQuestions2026v3Migrated = true;
 }
@@ -722,7 +720,7 @@ function fillLatestQuizQuestions(saved) {
     if (clue && seedClue && !clue.clue.trim() && !clue.answer.trim()) {
       Object.assign(clue, clone(seedClue));
     }
-    theme.finalClue = clone(seedTheme.finalClue);
+    if (!theme.finalClue) theme.finalClue = clone(seedTheme.finalClue);
   }
   saved.quizQuestions2026v4Migrated = true;
 }
@@ -731,8 +729,57 @@ function updateFinalQuizQuestion(saved) {
   if (saved.quizQuestions2026v5Migrated) return;
   const theme = saved.themes.find(item => item.id === "year-that-passed");
   const seedTheme = INITIAL_STATE.themes.find(item => item.id === "year-that-passed");
-  if (theme && seedTheme) theme.finalClue = clone(seedTheme.finalClue);
+  if (theme && seedTheme && !theme.finalClue) theme.finalClue = clone(seedTheme.finalClue);
   saved.quizQuestions2026v5Migrated = true;
+}
+
+function updateSavedQuizQuestions(saved) {
+  if (saved.game) return;
+  fillRemovedQuizQuestions(saved);
+  fillNewQuizQuestions(saved);
+  fillLatestQuizQuestions(saved);
+  updateFinalQuizQuestion(saved);
+  applyQuizDataCorrections(saved.themes);
+}
+
+function addPhotoQuestions(saved) {
+  if (saved.game || saved.photoQuestionsMigrated) return saved;
+  const updated = clone(saved);
+  const skipped = [];
+  Object.entries(PHOTO_QUESTIONS).forEach(([themeId, questions]) => {
+    const theme = updated.themes.find(item => item.id === themeId);
+    if (!theme) return;
+    const seed = clone(INITIAL_STATE.themes.find(item => item.id === themeId));
+    applyQuizDataCorrections([seed]);
+    Object.entries(questions).forEach(([name, photo]) => {
+      const category = theme.categories?.find(item => item.name === name);
+      const original = seed.categories.find(item => item.name === name);
+      if (category?.clues?.some(clue => clue.image)) return;
+      const candidates = (category?.clues || []).filter(clue => original?.clues.some(item =>
+        item.value === clue.value && item.clue === clue.clue && item.answer === clue.answer
+      ));
+      if (!candidates.length) {
+        skipped.push(`${theme.name}: ${name}`);
+        return;
+      }
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      const { imageKey, ...fields } = photo;
+      Object.assign(chosen, fields, { image: PHOTO_IMAGES[imageKey] });
+    });
+  });
+  updated.photoQuestionsMigrated = true;
+  updated.photoQuestionsSkipped = skipped;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    photoMigrationNotice = skipped.length
+      ? `Billedspørgsmål blev ikke tilføjet i disse ændrede kategorier: ${skipped.join(", ")}.`
+      : "";
+    return updated;
+  } catch (error) {
+    console.warn("Billedspørgsmålene kunne ikke gemmes.", error);
+    photoMigrationNotice = "Billedspørgsmålene kunne ikke gemmes. Frigør plads i browseren og genindlæs siden.";
+    return saved;
+  }
 }
 
 function clone(value) {
@@ -768,43 +815,39 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (saved && Array.isArray(saved.themes)) {
       delete saved.language;
-      fillRemovedQuizQuestions(saved);
-      fillNewQuizQuestions(saved);
-      fillLatestQuizQuestions(saved);
-      updateFinalQuizQuestion(saved);
-      applyQuizDataCorrections(saved.themes);
-      saved.themes = saved.themes.map(theme =>
-        theme.id === DEFAULT_THEMES[0].id && theme.name === "The Year That Passed"
-          ? clone(DEFAULT_THEMES[0])
-          : theme
-      );
-      saved.themes.forEach(theme => {
-        if (theme.visualTheme === "party") theme.visualTheme = "newyear";
-        delete theme.nameEn;
-        (theme.categories || []).forEach(category => {
-          delete category.nameEn;
-          (category.clues || []).forEach(clue => {
-            delete clue.clueEn;
-            delete clue.answerEn;
-            if (theme.id === DEFAULT_THEMES[0].id &&
-                clue.clue === "Hvilket land gav NATO navn til byen, hvor alliancens topmøde blev afholdt i juli 2026?" &&
-                clue.answer === "Tyrkiet. Topmødet blev afholdt i Ankara.") {
-              const replacement = DEFAULT_THEMES[0].categories[0].clues[4];
-              Object.assign(clue, { clue: replacement.clue, answer: replacement.answer, source: replacement.source });
-            }
-            if (theme.id !== DEFAULT_THEMES[0].id ||
-                clue.answer !== "Redigér spørgsmålet, og skriv det rigtige svar.") return;
-            for (let categoryIndex = 0; categoryIndex < LEGACY_YEAR_CLUES.length; categoryIndex++) {
-              const clueIndex = LEGACY_YEAR_CLUES[categoryIndex].indexOf(clue.clue);
-              if (clueIndex !== -1) {
-                const replacement = DEFAULT_THEMES[0].categories[categoryIndex].clues[clueIndex];
+      updateSavedQuizQuestions(saved);
+      if (!saved.game) {
+        saved.themes.forEach(theme => {
+          if (theme.id === DEFAULT_THEMES[0].id && theme.name === "The Year That Passed") {
+            theme.name = DEFAULT_THEMES[0].name;
+          }
+          if (theme.visualTheme === "party") theme.visualTheme = "newyear";
+          delete theme.nameEn;
+          (theme.categories || []).forEach(category => {
+            delete category.nameEn;
+            (category.clues || []).forEach(clue => {
+              delete clue.clueEn;
+              delete clue.answerEn;
+              if (theme.id === DEFAULT_THEMES[0].id &&
+                  clue.clue === "Hvilket land gav NATO navn til byen, hvor alliancens topmøde blev afholdt i juli 2026?" &&
+                  clue.answer === "Tyrkiet. Topmødet blev afholdt i Ankara.") {
+                const replacement = DEFAULT_THEMES[0].categories[0].clues[4];
                 Object.assign(clue, { clue: replacement.clue, answer: replacement.answer, source: replacement.source });
-                break;
               }
-            }
+              if (theme.id !== DEFAULT_THEMES[0].id ||
+                  clue.answer !== "Redigér spørgsmålet, og skriv det rigtige svar.") return;
+              for (let categoryIndex = 0; categoryIndex < LEGACY_YEAR_CLUES.length; categoryIndex++) {
+                const clueIndex = LEGACY_YEAR_CLUES[categoryIndex].indexOf(clue.clue);
+                if (clueIndex !== -1) {
+                  const replacement = DEFAULT_THEMES[0].categories[categoryIndex].clues[clueIndex];
+                  Object.assign(clue, { clue: replacement.clue, answer: replacement.answer, source: replacement.source });
+                  break;
+                }
+              }
+            });
           });
         });
-      });
+      }
       if (!saved.blankPlayerDefaultsMigrated && !saved.game) {
         saved.players = (saved.players || []).map(player => ({
           ...player,
@@ -813,8 +856,17 @@ function loadState() {
       }
       saved.blankPlayerDefaultsMigrated = true;
       applyPlayerColors(saved.players);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-      return saved;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      } catch (error) {
+        console.warn("Quizdata kunne ikke gemmes efter indlæsning.", error);
+        showStorageWarning();
+      }
+      const migrated = addPhotoQuestions(saved);
+      if (!photoMigrationNotice && migrated.photoQuestionsSkipped?.length) {
+        photoMigrationNotice = `Billedspørgsmål blev ikke tilføjet i disse ændrede kategorier: ${migrated.photoQuestionsSkipped.join(", ")}.`;
+      }
+      return migrated;
     }
   } catch (_) {}
   const initial = clone(INITIAL_STATE);
@@ -824,11 +876,26 @@ function loadState() {
   initial.quizQuestions2026v5Migrated = true;
   applyPlayerColors(initial.players);
   applyQuizDataCorrections(initial.themes);
-  return initial;
+  return addPhotoQuestions(initial);
 }
 
-function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function showStorageWarning() {
+  const warning = document.querySelector("#storage-warning");
+  if (warning) warning.hidden = false;
+}
+
+function saveState({ throwOnError = false } = {}) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const warning = document.querySelector("#storage-warning");
+    if (warning) warning.hidden = true;
+    return true;
+  } catch (error) {
+    console.warn("Ændringerne kunne ikke gemmes i browseren.", error);
+    showStorageWarning();
+    if (throwOnError) throw error;
+    return false;
+  }
 }
 
 function escapeHtml(value) {
@@ -856,7 +923,7 @@ function hasFinalClue(theme) {
 
 function isThemePlayable(theme) {
   const final = theme.finalClue;
-  const hasFinalContent = !!final && (!!final.clue.trim() || !!final.answer.trim());
+  const hasFinalContent = !!final && (!!final.clue.trim() || !!final.answer.trim() || !!final.image);
   return !!theme.name.trim()
     && Array.isArray(theme.categories)
     && theme.categories.length > 0
@@ -1459,7 +1526,7 @@ function handleBuzzMessage(connection, data) {
     const team = connection.teamIndex;
     if (buzzer.phase !== "open" || team === null || buzzer.lockedOut.has(team)) return;
     const arrivedAt = buzzClock();
-    const claimed = Number(data.at);
+    const claimed = typeof data.at === "number" ? data.at : NaN;
     const pressedAt = Number.isFinite(claimed) ? Math.min(claimed, arrivedAt) : arrivedAt;
     if (pressedAt < buzzer.openedAt) return;
     const earlier = buzzer.pending.get(team);
@@ -1541,6 +1608,7 @@ function hostView() {
       : clueMeta ? [...clueMeta.children].map(element => element.textContent.trim()).join(" · ")
         : app.querySelector("h1")?.textContent.trim() || "Spillet",
     question: app.querySelector(".clue-text")?.textContent.trim() || "",
+    hasImage: !!app.querySelector(".clue-image"),
     selected: document.querySelector("#buzz-callout:not([hidden]):not(.buzz-callout--scored) #buzz-callout-team")?.textContent || "",
     actions,
     wagers
@@ -1753,6 +1821,7 @@ function renderSetup() {
   showScreen(`
     <section class="screen setup-card">
       <h1 tabindex="-1">${t("gameTitle")}</h1>
+      ${photoMigrationNotice ? `<p class="validation-message" role="status">${escapeHtml(photoMigrationNotice)}</p>` : ""}
       <label for="theme-select">${t("chooseTheme")}</label>
       <div class="quiz-selection">
         <select id="theme-select">
@@ -2151,6 +2220,7 @@ function renderClue(categoryIndex, clueIndex) {
       <div class="clue-stage">
         <p class="clue-meta"><span>${escapeHtml(localized(category, "name"))}</span><strong>${clue.value} ${t("points")}</strong></p>
         <h1 class="clue-text" tabindex="-1">${questionMarkup}</h1>
+        ${clueImageMarkup(clue)}
         ${answerMarkup(localized(clue, "answer"))}
       </div>
       <div>
@@ -2595,7 +2665,9 @@ function renderResults(celebrate = false) {
   function endGame() {
     state.game = null;
     state.players = state.players.map(player => ({ ...player, score: 0 }));
+    updateSavedQuizQuestions(state);
     saveState();
+    state = addPhotoQuestions(state);
     renderSetup();
   }
 
@@ -2631,6 +2703,7 @@ function renderFinal() {
       <div class="clue-stage">
         <p class="clue-meta"><span>Finalespørgsmål</span></p>
         <h1 class="clue-text" tabindex="-1">${escapeHtml(finalClue.clue)}</h1>
+        ${clueImageMarkup(finalClue)}
         ${scoring ? answerMarkup(finalClue.answer, true) : ""}
       </div>
       <div class="final-controls">
@@ -2736,8 +2809,74 @@ function renderFinal() {
 }
 
 const QUIZ_FILE_FORMAT = "ssss-quiz";
-const QUIZ_FILE_VERSION = 1;
-const MAX_QUIZ_FILE_BYTES = 1024 * 1024;
+const QUIZ_FILE_VERSION = 2;
+const MAX_QUIZ_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_IMAGE_DATA_LENGTH = 100000;
+const MAX_IMAGE_PIXELS = 30000000;
+
+function isQuizImage(value) {
+  return typeof value === "string" && value.length <= MAX_IMAGE_DATA_LENGTH &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+
+function clueImageMarkup(clue) {
+  if (!isQuizImage(clue.image)) return "";
+  return `<img class="clue-image" src="${clue.image}" alt="${escapeHtml(clue.imageAlt || "Billede til spørgsmålet")}">${imageCreditMarkup(clue)}`;
+}
+
+function imageCreditMarkup(clue) {
+  if (!clue.imageCredit || !/^https?:\/\//i.test(clue.imageSource || "") ||
+      !/^https?:\/\//i.test(clue.imageLicense || "")) return "";
+  return `<p class="image-credit">Foto: <a href="${escapeHtml(clue.imageSource)}" target="_blank" rel="noopener noreferrer">${escapeHtml(clue.imageCredit)}</a>
+    · <a href="${escapeHtml(clue.imageLicense)}" target="_blank" rel="noopener noreferrer">${escapeHtml(clue.imageLicenseName || "Licens")}</a> · tilpasset</p>`;
+}
+
+function quizImageFields(clue) {
+  if (!clue.image) return {};
+  return {
+    image: clue.image,
+    ...(clue.imageAlt ? { imageAlt: clue.imageAlt } : {}),
+    ...(clue.imageCredit ? { imageCredit: clue.imageCredit, imageSource: clue.imageSource,
+      imageLicenseName: clue.imageLicenseName, imageLicense: clue.imageLicense } : {})
+  };
+}
+
+async function prepareQuizImage(file) {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new Error("Vælg et billede i JPEG-, PNG- eller WebP-format.");
+  }
+  if (file.size > MAX_IMAGE_FILE_BYTES) throw new Error("Billedfilen er for stor. Vælg et billede på højst 15 MB.");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Billedet kunne ikke læses. Prøv en anden fil."));
+      image.src = url;
+    });
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > MAX_IMAGE_PIXELS) {
+      throw new Error("Billedets opløsning er for stor. Vælg et mindre billede.");
+    }
+    let scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Billedet kunne ikke behandles i denne browser.");
+    for (let attempt = 0; attempt < 10; attempt++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/jpeg", attempt ? .68 : .8);
+      if (isQuizImage(data)) return data;
+      scale *= .8;
+    }
+    throw new Error("Billedet kunne ikke gøres lille nok. Prøv en anden fil.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 async function exportQuiz(theme) {
   const quiz = {
@@ -2750,14 +2889,17 @@ async function exportQuiz(theme) {
         value: Number(clue.value),
         clue: clue.clue,
         answer: clue.answer,
+        ...quizImageFields(clue),
         ...(clue.source ? { source: clue.source } : {})
       }))
     })),
-    ...(theme.finalClue && (theme.finalClue.clue.trim() || theme.finalClue.answer.trim())
-      ? { finalClue: { clue: theme.finalClue.clue, answer: theme.finalClue.answer } }
+    ...(theme.finalClue && (theme.finalClue.clue.trim() || theme.finalClue.answer.trim() || theme.finalClue.image)
+      ? { finalClue: { clue: theme.finalClue.clue, answer: theme.finalClue.answer,
+        ...quizImageFields(theme.finalClue) } }
       : {})
   };
-  const file = JSON.stringify({ format: QUIZ_FILE_FORMAT, version: QUIZ_FILE_VERSION, quiz }, null, 2);
+  const hasImages = quiz.categories.some(category => category.clues.some(clue => clue.image)) || !!quiz.finalClue?.image;
+  const file = JSON.stringify({ format: QUIZ_FILE_FORMAT, version: hasImages ? QUIZ_FILE_VERSION : 1, quiz }, null, 2);
   const fileName = `${theme.name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "").trim() || "quiz"}.quiz.json`;
   if (window.showSaveFilePicker) {
     let handle;
@@ -2803,6 +2945,20 @@ function parseQuizFile(text) {
     if (typeof value !== "string") throw new Error(invalid);
     return value.slice(0, max);
   };
+  const imageFields = item => {
+    if (item.image === undefined || item.image === "") return {};
+    if (!isQuizImage(item.image)) throw new Error("Quizfilen indeholder et ugyldigt eller for stort billede.");
+    const credit = field(item.imageCredit, 300);
+    const source = field(item.imageSource, 2000);
+    const license = field(item.imageLicense, 2000);
+    const licenseName = field(item.imageLicenseName, 100);
+    if ((credit || source || license || licenseName) &&
+        (!credit || !/^https?:\/\//i.test(source) || !/^https?:\/\//i.test(license) || !licenseName)) {
+      throw new Error("Quizfilen indeholder en ugyldig billedkreditering.");
+    }
+    return { image: item.image, imageAlt: field(item.imageAlt, 300),
+      ...(credit ? { imageCredit: credit, imageSource: source, imageLicense: license, imageLicenseName: licenseName } : {}) };
+  };
   if (!Array.isArray(quiz.categories) || quiz.categories.length < 1 || quiz.categories.length > MAX_CATEGORIES) {
     throw new Error(`En quiz skal have mellem 1 og ${MAX_CATEGORIES} kategorier.`);
   }
@@ -2820,20 +2976,21 @@ function parseQuizFile(text) {
           value,
           clue: field(clue.clue, 2000),
           answer: field(clue.answer, 2000),
+          ...imageFields(clue),
           ...(/^https?:\/\//i.test(source) ? { source } : {})
         };
       })
     };
   });
   const finalClue = quiz.finalClue && typeof quiz.finalClue === "object"
-    ? { clue: field(quiz.finalClue.clue, 2000), answer: field(quiz.finalClue.answer, 2000) }
+    ? { clue: field(quiz.finalClue.clue, 2000), answer: field(quiz.finalClue.answer, 2000), ...imageFields(quiz.finalClue) }
     : null;
   return {
     name: field(quiz.name, 60).trim() || "Importeret quiz",
     visualTheme: Object.hasOwn(VISUAL_THEMES, quiz.visualTheme) ? quiz.visualTheme : "newyear",
     timerSeconds: TIMER_OPTIONS.includes(quiz.timerSeconds) ? quiz.timerSeconds : DEFAULT_TIMER_SECONDS,
     categories,
-    ...(finalClue && (finalClue.clue.trim() || finalClue.answer.trim()) ? { finalClue } : {})
+    ...(finalClue && (finalClue.clue.trim() || finalClue.answer.trim() || finalClue.image) ? { finalClue } : {})
   };
 }
 
@@ -2846,8 +3003,22 @@ function uniqueQuizName(name) {
   return `${base} (${suffix})`;
 }
 
-function importQuiz(text) {
+async function importQuiz(text, isCurrent = () => true) {
   const quiz = parseQuizFile(text);
+  const pictures = quiz.categories.flatMap(category => category.clues.map(clue => clue.image).filter(Boolean));
+  if (quiz.finalClue?.image) pictures.push(quiz.finalClue.image);
+  for (const data of pictures) {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Quizfilen indeholder et billede, der ikke kan læses."));
+      image.src = data;
+    });
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > MAX_IMAGE_PIXELS) {
+      throw new Error("Quizfilen indeholder et billede med for høj opløsning.");
+    }
+  }
+  if (!isCurrent()) return null;
   const theme = { id: makeId("theme"), ...quiz, name: uniqueQuizName(quiz.name) };
   state.themes.push(theme);
   return theme;
@@ -2959,16 +3130,26 @@ function renderThemeList() {
   });
 
   const fileInput = document.querySelector("#import-file");
-  document.querySelector("#import-theme").addEventListener("click", () => fileInput.click());
+  const importButton = document.querySelector("#import-theme");
+  importButton.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files[0];
     fileInput.value = "";
     if (!file) return;
+    importButton.disabled = true;
     try {
       if (file.size > MAX_QUIZ_FILE_BYTES) throw new Error("Filen er for stor til at være en quiz.");
-      const theme = importQuiz(await file.text());
+      const theme = await importQuiz(await file.text(), () => fileInput.isConnected);
+      if (!theme) return;
+      const previousActiveThemeId = state.activeThemeId;
       if (!state.game) state.activeThemeId = theme.id;
-      saveState();
+      try {
+        saveState({ throwOnError: true });
+      } catch (error) {
+        state.themes.splice(state.themes.indexOf(theme), 1);
+        state.activeThemeId = previousActiveThemeId;
+        throw new Error("Quizzen kunne ikke gemmes. Der er måske ikke mere plads i browseren.");
+      }
       renderThemeList();
       renderThemeEditor();
       list.querySelector('[aria-current="true"]').focus();
@@ -2976,7 +3157,9 @@ function renderThemeList() {
         ? `"${theme.name}" er importeret og kan vælges, når spillet er slut.`
         : `"${theme.name}" er importeret.`);
     } catch (error) {
-      showTransferStatus(error.message, true);
+      if (fileInput.isConnected) showTransferStatus(error.message, true);
+    } finally {
+      importButton.disabled = false;
     }
   });
 
@@ -3030,6 +3213,108 @@ function resizeEditorTextareas(textareas = document.querySelectorAll("#category-
   fields.forEach((field, index) => { field.style.height = `${heights[index]}px`; });
 }
 
+function pictureEditorMarkup() {
+  return `<div class="picture-editor">
+    <button class="secondary picture-choose" type="button">Tilføj billede</button>
+    <input class="picture-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <div class="picture-preview" hidden>
+      <img alt="Forhåndsvisning af billedet">
+      <div class="picture-credit"></div>
+      <label>Beskriv billedet (valgfrit)
+        <input class="picture-alt" type="text" maxlength="300">
+      </label>
+      <button class="secondary picture-remove" type="button">Fjern billede</button>
+    </div>
+    <p class="picture-status" role="status"></p>
+  </div>`;
+}
+
+function setupPictureEditor(container, clue, attach, onChange) {
+  const fileInput = container.querySelector(".picture-file");
+  const choose = container.querySelector(".picture-choose");
+  const preview = container.querySelector(".picture-preview");
+  const image = preview.querySelector("img");
+  const credit = preview.querySelector(".picture-credit");
+  const alt = container.querySelector(".picture-alt");
+  const remove = container.querySelector(".picture-remove");
+  const status = container.querySelector(".picture-status");
+  const refresh = () => {
+    const valid = isQuizImage(clue.image);
+    preview.hidden = !clue.image;
+    image.hidden = !valid;
+    if (valid) image.src = clue.image;
+    else image.removeAttribute("src");
+    credit.innerHTML = valid ? imageCreditMarkup(clue) : "";
+    alt.value = clue.imageAlt || "";
+    choose.textContent = clue.image ? "Skift billede" : "Tilføj billede";
+    if (clue.image && !valid) status.textContent = "Billedet kunne ikke vises. Vælg et nyt billede eller fjern det.";
+  };
+  const commit = update => {
+    const previousFields = {};
+    const imageKeys = ["image", "imageAlt", "imageCredit", "imageSource", "imageLicenseName", "imageLicense"];
+    imageKeys.forEach(key => { previousFields[key] = clue[key]; });
+    const undoAttach = attach();
+    update();
+    try {
+      saveState({ throwOnError: true });
+    } catch (error) {
+      imageKeys.forEach(key => {
+        if (previousFields[key] === undefined) delete clue[key];
+        else clue[key] = previousFields[key];
+      });
+      undoAttach();
+      console.warn("Billedændringen kunne ikke gemmes.", error);
+      throw new Error("Billedet kunne ikke gemmes. Der er måske ikke mere plads i browseren.");
+    }
+    onChange();
+  };
+  choose.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    choose.disabled = true;
+    remove.disabled = true;
+    status.textContent = "Behandler billedet …";
+    try {
+      const data = await prepareQuizImage(file);
+      if (!container.isConnected) return;
+      commit(() => {
+        clue.image = data;
+        ["imageAlt", "imageCredit", "imageSource", "imageLicenseName", "imageLicense"].forEach(key => delete clue[key]);
+      });
+      status.textContent = "Billedet er gemt i quizzen.";
+      refresh();
+    } catch (error) {
+      if (container.isConnected) status.textContent = error.message || "Billedet kunne ikke tilføjes.";
+    } finally {
+      choose.disabled = false;
+      remove.disabled = false;
+    }
+  });
+  remove.addEventListener("click", () => {
+    try {
+      commit(() => {
+        ["image", "imageAlt", "imageCredit", "imageSource", "imageLicenseName", "imageLicense"].forEach(key => delete clue[key]);
+      });
+      status.textContent = "Billedet er fjernet.";
+      refresh();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+  alt.addEventListener("input", () => {
+    try {
+      commit(() => { clue.imageAlt = alt.value; });
+      status.textContent = "";
+    } catch (error) {
+      alt.value = clue.imageAlt || "";
+      status.textContent = error.message;
+    }
+  });
+  refresh();
+}
+
 function renderThemeEditor() {
   const theme = getTheme();
   const finalClue = theme.finalClue || { clue: "", answer: "" };
@@ -3070,6 +3355,7 @@ function renderThemeEditor() {
       <textarea id="final-clue" aria-describedby="incomplete-fields-hint">${escapeHtml(localized(finalClue, "clue"))}</textarea>
       <label for="final-answer">Svar</label>
       <textarea id="final-answer" aria-describedby="incomplete-fields-hint">${escapeHtml(localized(finalClue, "answer"))}</textarea>
+      ${pictureEditorMarkup()}
     </div>
   `;
 
@@ -3086,7 +3372,7 @@ function renderThemeEditor() {
       hasIncompleteFields = hasIncompleteFields || incomplete;
     });
     const finalFields = Array.from(editor.querySelectorAll("#final-editor textarea"));
-    const hasFinalContent = finalFields.some(field => field.value.trim());
+    const hasFinalContent = finalFields.some(field => field.value.trim()) || !!finalClue.image;
     finalFields.forEach(field => {
       const incomplete = hasFinalContent && !field.value.trim();
       field.setAttribute("aria-invalid", String(incomplete));
@@ -3097,11 +3383,17 @@ function renderThemeEditor() {
 
   editor.querySelectorAll("#final-editor textarea").forEach(field => {
     field.addEventListener("input", () => {
-      if (!theme.finalClue) theme.finalClue = { clue: "", answer: "" };
+      if (!theme.finalClue) theme.finalClue = finalClue;
       theme.finalClue[field.id === "final-clue" ? "clue" : "answer"] = field.value;
       saveState();
     });
   });
+
+  setupPictureEditor(editor.querySelector("#final-editor .picture-editor"), finalClue, () => {
+    const created = !theme.finalClue;
+    if (created) theme.finalClue = finalClue;
+    return () => { if (created) delete theme.finalClue; };
+  }, updateIncompleteFields);
 
   const nameInput = document.querySelector("#theme-name");
   nameInput.addEventListener("input", () => {
@@ -3152,6 +3444,7 @@ function renderThemeEditor() {
               <textarea aria-describedby="incomplete-fields-hint" class="answer-input" data-category="${categoryIndex}" data-clue="${clueIndex}">${escapeHtml(localized(clue, "answer"))}</textarea>
             </label>
             <button class="icon-button clear-clue" data-category="${categoryIndex}" data-clue="${clueIndex}">${t("clear")}</button>
+            <div class="clue-picture" data-category="${categoryIndex}" data-clue="${clueIndex}">${pictureEditorMarkup()}</div>
           </div>
         `).join("")}
       </article>
@@ -3184,6 +3477,10 @@ function renderThemeEditor() {
         saveState();
       });
     });
+    list.querySelectorAll(".clue-picture").forEach(wrapper => {
+      const clue = theme.categories[Number(wrapper.dataset.category)].clues[Number(wrapper.dataset.clue)];
+      setupPictureEditor(wrapper.querySelector(".picture-editor"), clue, () => () => {}, () => {});
+    });
     list.querySelectorAll(".clear-clue").forEach(button => {
       button.addEventListener("click", () => {
         const categoryIndex = Number(button.dataset.category);
@@ -3191,6 +3488,7 @@ function renderThemeEditor() {
         const clue = theme.categories[categoryIndex].clues[clueIndex];
         clue.clue = "";
         clue.answer = "";
+        ["image", "imageAlt", "imageCredit", "imageSource", "imageLicenseName", "imageLicense"].forEach(key => delete clue[key]);
         saveState();
         drawCategories();
         resizeEditorTextareas(editor.querySelectorAll("#final-editor textarea"));
@@ -3253,6 +3551,7 @@ function decorateBackground() {
 }
 
 document.documentElement.lang = "da";
+document.querySelector("#retry-save").addEventListener("click", () => saveState());
 decorateBackground();
 setupSoundControls();
 setupFullscreenToggle();
